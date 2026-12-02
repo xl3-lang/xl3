@@ -970,13 +970,16 @@ function snippetAt(s: string, index: number): string {
 
 type CellMap = Record<string, Record<string, unknown>>;
 
+const AUXILIARY_SHEETS = new Set(['__config__', '__inputs__', '__sources__', '__lists__']);
+
 async function loadCells(buf: ArrayBuffer): Promise<CellMap> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf);
   const sheets: CellMap = {};
   for (const ws of wb.worksheets) {
-    if (ws.name === '_config') continue;
-    if (ws.name.startsWith('_')) continue;
+    // ADR-0011: only the known reserved sheets are auxiliary. A leading
+    // underscore alone has no special meaning for ordinary output sheets.
+    if (AUXILIARY_SHEETS.has(ws.name)) continue;
     const cells: Record<string, unknown> = {};
     ws.eachRow({ includeEmpty: false }, (row, r) => {
       row.eachCell({ includeEmpty: false }, (cell, c) => {

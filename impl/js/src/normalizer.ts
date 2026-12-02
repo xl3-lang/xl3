@@ -738,6 +738,14 @@ function checkArity(name: string, args: string[]): void {
       `${upper}: expected ${expected} argument${arity.max === 1 ? '' : 's'}, got ${args.length}`,
     );
   }
+  // IFS takes condition/value pairs. Check the authored argument count
+  // before normalization can split a condition into multiple eval tokens.
+  if (upper === 'IFS' && args.length % 2 !== 0) {
+    throw xtlError(
+      'xl3/eval/arity-mismatch',
+      `IFS: expected an even number of arguments (condition, value pairs), got ${args.length}`,
+    );
+  }
 }
 
 function normalizeFunctionCall(name: string, args: string[], columns: Set<string>): string {
