@@ -196,6 +196,10 @@ npm install @xl3-lang/xl3@rc xl3-wasm
 
 ## Usage
 
+For a complete downloadable example, follow
+[Fill an Excel template with JSON in Node.js](./docs/guides/20-nodejs-json-excel-template.md).
+It includes the template, input data, runnable script, and finished workbook.
+
 ```ts
 import { convertJson } from '@xl3-lang/xl3';
 
