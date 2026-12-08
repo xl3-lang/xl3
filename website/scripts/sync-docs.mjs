@@ -305,6 +305,12 @@ async function rewriteRelativePaths(target) {
     let body = await readFile(file, 'utf8');
     let changed = false;
     const next = body
+      // Keep download filenames intact instead of turning them into hashed
+      // webpack assets; the runnable example expects template.xlsx by name.
+      .replace(/\]\(\.\.\/\.\.\/website\/static\/(downloads\/[\w./-]+)\)/g, (_, path) => {
+        changed = true;
+        return `](pathname:///${path})`;
+      })
       .replace(/\]\(\.\.\/\.\.\/spec\/([\w./-]+)\.md(#[^)]*)?\)/g, (_, name, frag = '') => {
         changed = true;
         return `](../spec/${name}.md${frag})`;
@@ -323,6 +329,10 @@ async function rewriteRelativePaths(target) {
       .replace(/\]\(\.\.\/spec\/([a-z-]+)\.md(#[^)]*)?\)/g, (_, name, frag = '') => {
         changed = true;
         return `](/spec/${name}${frag})`;
+      })
+      .replace(/\]\(\.\.\/support-matrix\.md(#[^)]*)?\)/g, (_, frag = '') => {
+        changed = true;
+        return `](/support-matrix${frag})`;
       })
       .replace(/\]\(\.\.\/\.\.\/README\.md(#[^)]*)?\)/g, (_, frag = '') => {
         changed = true;
@@ -496,6 +506,11 @@ const SEO_META = {
     title: 'JXLS Alternative for JavaScript & Node.js — Migrate JXLS Templates to xl3',
     description:
       'Migrate JXLS templates to xl3, the JavaScript Excel template engine: jx:each, jx:if, groupBy, and multisheet mapped to XTL directives, with a step-by-step checklist.',
+  },
+  'guides/20-nodejs-json-excel-template.md': {
+    title: 'Fill an Excel Template with JSON in Node.js',
+    description:
+      'Fill an existing .xlsx template with JSON in Node.js. Download a working Excel template, sample data, code, and output, then adapt them to your API.',
   },
 };
 
