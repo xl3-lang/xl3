@@ -14,6 +14,9 @@ module.exports = function xl3AliasPlugin(context) {
         resolve: {
           alias: {
             '@xl3-lang/xl3$': path.resolve(context.siteDir, '..', 'impl', 'js', 'dist', 'index.js'),
+            // unzipper's optional S3 adapter is unused by local workbook
+            // conversion. Keep its AWS client out of the static-site bundle.
+            '@aws-sdk/client-s3$': false,
           },
         },
       };
