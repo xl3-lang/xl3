@@ -87,9 +87,9 @@ When `@repeat` expands a data block from *N* template rows to *M*
 output rows (`delta = M - N`, M ≥ N):
 
 1. For each `sqref` range *R* on the sheet:
-   1. *R* MUST be extended if and only if *R*'s start row is
-      at or above the `@repeat` block's first row AND *R*'s end
-      row is at or below the `@repeat` block's last row.
+   1. *R* MUST be extended if and only if its template row bounds satisfy
+      `R.startRow >= block.startRow` AND `R.endRow <= block.endRow`,
+      where `block` is the `@repeat` data block.
       Equivalently: the range is fully contained in the block's
       row span (column span is irrelevant — only rows extend).
       On a sheet with several blocks the block's columns decide
@@ -136,9 +136,9 @@ is per-row, not per-range. The PE concept does not apply.
   one sheet). The extension is per-block: a CF range contained
   in block 1 extends by block 1's delta; a range contained in
   block 2 extends by block 2's delta. A range spanning *across*
-  multiple blocks is out of scope — the engine emits a warning
-  (no error code added; see § "Consequences") and leaves the
-  range as-authored. This case is rare; authors who need it
+  multiple blocks is left as-authored. A warning MAY be emitted via
+  the implementation's existing warning channel; no new error code
+  is added (see § "Error catalog"). This case is rare; authors who need it
   should split into per-block ranges. What "contained in" a block
   means when blocks share rows is defined by the 2026-11-20
   amendment.
