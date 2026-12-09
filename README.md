@@ -6,7 +6,7 @@
 > open, implementation-independent standard, not a single library.
 
 **Status:** release candidate · **XTL spec 0.1 (draft)** · reference implementation
-`@xl3-lang/xl3` 1.0.0-rc.1 · final 1.0 after the stability window
+`@xl3-lang/xl3` 1.0.0-rc.3 · final 1.0 after the stability window
 
 **xl3** is an open standard for turning an ordinary `.xlsx` workbook into a
 deterministic, declarative transformation template: the layout, styles,
@@ -63,7 +63,7 @@ template contract. xl3 lets the application supply data while Excel keeps
 the layout and business-facing rules.
 
 This split is what [`docs/llm-template-authoring.md`](./docs/llm-template-authoring.md),
-the 173-fixture conformance corpus, and the intentionally small XTL
+the 181-fixture conformance corpus, and the intentionally small XTL
 surface are designed for.
 
 ## Quick example
@@ -123,7 +123,7 @@ Concretely:
   evaluates it at open time. The smaller the language, the easier it is
   for humans to review — and for AI systems to draft. See [Cookbook 16](./docs/guides/16-xtl-vs-excel-formula.md)
   for the side-by-side guide.
-- **Conformance corpus.** 173 fixtures, all green, across 80 ADRs.
+- **Conformance corpus.** 181 fixtures, all green, across 81 ADRs.
   This is the test bed for the transformation contract.
 - **One implementation, one spec.** The [`spec/`](./spec) directory
   defines XTL independently of this TypeScript reference. Ports to
@@ -195,6 +195,10 @@ npm install @xl3-lang/xl3@rc xl3-wasm
 ```
 
 ## Usage
+
+For a complete downloadable example, follow
+[Fill an Excel template with JSON in Node.js](./docs/guides/20-nodejs-json-excel-template.md).
+It includes the template, input data, runnable script, and finished workbook.
 
 ```ts
 import { convertJson } from '@xl3-lang/xl3';
@@ -297,7 +301,7 @@ For projects that don't use a bundler, a self-contained IIFE bundle
 exposes `window.xl3`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@xl3-lang/xl3@1.0.0-rc.1/dist/xl3.bundle.iife.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xl3-lang/xl3@1.0.0-rc.3/dist/xl3.bundle.iife.min.js"></script>
 <script>
   const tpl = await fetch('./template.xlsx').then((r) => r.arrayBuffer());
   const data = await fetch('./data.xlsx').then((r) => r.arrayBuffer());

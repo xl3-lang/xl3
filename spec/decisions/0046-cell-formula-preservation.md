@@ -1,6 +1,6 @@
 # ADR 0046 - Cell formula preservation contract
 
-> ADR-0080 adds opt-in `formula_mode=adjust`. This ADR remains the default
+> ADR-0081 adds opt-in `formula_mode=adjust`. This ADR remains the default
 > contract when the setting is omitted or `preserve`.
 
 - **Status:** accepted

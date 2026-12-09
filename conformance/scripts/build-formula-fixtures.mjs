@@ -1,4 +1,4 @@
-// ADR-0080 authoring only. Expected formulas are written out by hand below;
+// ADR-0081 authoring only. Expected formulas are written out by hand below;
 // this script never imports or runs xl3. ExcelJS is only the XLSX writer.
 import ExcelJS from 'exceljs';
 import { fileURLToPath } from 'node:url';
@@ -50,7 +50,7 @@ function makeData() {
   return wb;
 }
 
-const regular = join(root, '173-formula-reference-adjustment');
+const regular = join(root, '182-formula-reference-adjustment');
 await mkdir(regular, { recursive: true });
 await writeDeterministicXlsx(makeTemplate(), join(regular, 'template.xlsx'));
 await writeDeterministicXlsx(makeData(), join(regular, 'data.xlsx'));
@@ -69,25 +69,25 @@ await writeDeterministicXlsx(expected, join(regular, 'expected.xlsx'));
 await writeFile(
   join(regular, 'meta.yaml'),
   `description: "Opt-in A1 formula adjustment replicates relative references and grows footer ranges while preserving styles."
-spec_section: ADR-0080; evaluation.md "Template Configuration"
+spec_section: ADR-0081; evaluation.md "Template Configuration"
 spec_version: "0.1"
-tags: [adr-0080, formula, repeat, preservation, stage2]
+tags: [adr-0081, formula, repeat, preservation, stage2]
 comparison_stage: 2
 verified_by: [hand, spec-derivation]
 `,
 );
 
-const rejected = join(root, '174-formula-sheet-reference-rejected');
+const rejected = join(root, '183-formula-sheet-reference-rejected');
 await mkdir(rejected, { recursive: true });
 await writeDeterministicXlsx(makeTemplate('Other!B2'), join(rejected, 'template.xlsx'));
 await writeDeterministicXlsx(makeData(), join(rejected, 'data.xlsx'));
 await writeFile(
   join(rejected, 'meta.yaml'),
   `description: "Adjustment mode rejects explicit sheet references instead of silently retaining stale coordinates."
-spec_section: ADR-0080
+spec_section: ADR-0081
 spec_version: "0.1"
-tags: [adr-0080, formula, validation]
+tags: [adr-0081, formula, validation]
 verified_by: [hand, spec-derivation]
-expected_error: "Report!C2: Only unqualified A1 references are supported"
+expected_error: "Only unqualified A1 references are supported"
 `,
 );

@@ -6,7 +6,7 @@
 > 단일 라이브러리가 아니라, 구현에 독립적인 열린 표준으로.
 
 **상태:** 릴리스 후보 · **XTL spec 0.1 (draft)** · 레퍼런스 구현
-`@xl3-lang/xl3` 1.0.0-rc.1 · 안정화 기간 후 정식 1.0 예정
+`@xl3-lang/xl3` 1.0.0-rc.3 · 안정화 기간 후 정식 1.0 예정
 
 **xl3**는 평범한 `.xlsx` 파일을 결정론적·선언형 변환 템플릿으로 바꾸는
 열린 표준입니다. 레이아웃·스타일·병합 셀·규칙이 *Excel 파일 안에* 들어가고,
@@ -59,7 +59,7 @@ ExcelJS·SheetJS·openpyxl 같은 SDK는 스프레드시트의 DOM API입니다.
 업무 규칙을 소유하게 만듭니다.
 
 이 분리 구조 때문에 [`docs/llm-template-authoring.md`](./docs/llm-template-authoring.md),
-173 개 conformance fixture 코퍼스, 그리고 의도적으로 작은 XTL 표면이
+181 개 conformance fixture 코퍼스, 그리고 의도적으로 작은 XTL 표면이
 존재합니다.
 
 ## 간단한 예시
@@ -119,7 +119,7 @@ protocol은 [`conformance/`](./conformance)에 있습니다.
   모든 것은 평범한 Excel 셀 수식이고, Excel이 열릴 때 직접 평가합니다.
   언어가 작을수록 사람이 검토하기 쉽고, AI가 초안을 만들기도 쉽습니다. 대조표는
   [Cookbook 16](./docs/guides/16-xtl-vs-excel-formula.md) 참고.
-- **적합성 픽스처.** ADR 80개 위에 픽스처 173개, 전부 통과.
+- **적합성 픽스처.** ADR 81개 위에 픽스처 181개, 전부 통과.
   변환 계약을 실행 가능한 형태로 검증하는 테스트베드입니다.
 - **구현 하나, 스펙 하나.** [`spec/`](./spec) 디렉토리가 이
   TypeScript 레퍼런스와는 별개로 XTL을 정의합니다. 다른 런타임으로의
@@ -184,6 +184,10 @@ npm install @xl3-lang/xl3@rc
 
 ## 사용법
 
+템플릿·JSON 데이터·실행 코드·결과 파일이 포함된
+[Node.js에서 기존 Excel 양식 채우기](https://xl3.io/ko/guides/nodejs-json-excel-template)
+가이드를 따라 실행해 볼 수 있습니다.
+
 ```ts
 import { convertJson } from '@xl3-lang/xl3';
 
@@ -230,7 +234,7 @@ const outputs = await convert(templateBuffer, dataBuffer);
 `window.xl3`로 사용할 수 있습니다.
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@xl3-lang/xl3@1.0.0-rc.1/dist/xl3.bundle.iife.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xl3-lang/xl3@1.0.0-rc.3/dist/xl3.bundle.iife.min.js"></script>
 <script>
   const tpl = await fetch('./template.xlsx').then((r) => r.arrayBuffer());
   const data = await fetch('./data.xlsx').then((r) => r.arrayBuffer());

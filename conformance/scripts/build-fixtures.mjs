@@ -1616,9 +1616,10 @@ async function build030() {
 // ---------------------------------------------------------------------------
 // 031 - source-table-zero-data-range
 //
-// Concept: source_table = B3:D3 is valid and has zero source data rows. Since
-// no source rows exist, conversion produces zero output files.
-// Spec section: evaluation.md "Source Data Model".
+// Concept: source_table = B3:D3 is valid and has zero source data rows. The
+// output_file_pattern has no group key, so it names one file, which is
+// produced with its data block at zero rows (ADR-0080).
+// Spec section: evaluation.md "Source Data Model"; ADR-0080.
 // ---------------------------------------------------------------------------
 async function build031() {
   const dir = join(FIXTURES, '031-source-table-zero-data-range');
@@ -1651,8 +1652,13 @@ async function build031() {
     await writeBook(wb, join(dir, 'data.xlsx'));
   }
 
-  // expected/ empty directory means zero output files.
-  await mkdir(join(dir, 'expected'), { recursive: true });
+  // expected.xlsx — the header stays; the zero-row block leaves no row.
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Customer';
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -8005,6 +8011,357 @@ async function build172() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 173 - group-key-tuple-identity
+//
+// Concept: a group key's identity is the tuple of its values. Two rows whose
+// values differ belong to different groups, even when a value contains text
+// that looks like a separator between key names and values. An implementation
+// that concatenates `Region=…|Team=…` into one string merges the two rows
+// below into a single sheet.
+//
+// Spec section: glossary "Group key"; evaluation.md "Render Phases" step 5;
+// ADR-0016.
+// ---------------------------------------------------------------------------
+async function build173() {
+  const dir = join(FIXTURES, '173-group-key-tuple-identity');
+  await mkdir(dir, { recursive: true });
+
+  // template.xlsx — single output file, sheet name templated by two keys.
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', 'group-key-tuple-identity'],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+    ]);
+    const sh = wb.addWorksheet('{{ Region }}-{{ Team }}');
+    sh.getCell('A1').value = 'Amount';
+    sh.getCell('A2').value = '{{ [Amount] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+
+  // data.xlsx — (Region, Team) differs between the rows, but both render
+  // `Region=North|Team=East|Team=Sales` when joined with `|` and `=`.
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Data');
+    sh.getCell('A1').value = 'Region';
+    sh.getCell('B1').value = 'Team';
+    sh.getCell('C1').value = 'Amount';
+    sh.getCell('A2').value = 'North|Team=East';
+    sh.getCell('B2').value = 'Sales';
+    sh.getCell('C2').value = 100;
+    sh.getCell('A3').value = 'North';
+    sh.getCell('B3').value = 'East|Team=Sales';
+    sh.getCell('C3').value = 200;
+    await writeBook(wb, join(dir, 'data.xlsx'));
+  }
+
+  // expected.xlsx — two sheet groups in first-seen order, one row each.
+  // Excel permits `|` and `=` in sheet names, so neither name is altered.
+  {
+    const wb = new ExcelJS.Workbook();
+    const first = wb.addWorksheet('North|Team=East-Sales');
+    first.getCell('A1').value = 'Amount';
+    first.getCell('A2').value = 100;
+    const second = wb.addWorksheet('North-East|Team=Sales');
+    second.getCell('A1').value = 'Amount';
+    second.getCell('A2').value = 200;
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 174 - join-before-top
+//
+// Concept: `@join` applies before `@filter`, `@sort`, and `@top`, so a primary
+// row dropped by the inner join never takes a `@top` slot. An implementation
+// that cuts the top N first and joins afterwards renders fewer than N rows
+// whenever an unmatched row ranks inside the top N. Here Gamma ranks second
+// by Amount but has no customer, so the output must still hold two rows.
+//
+// Spec section: evaluation.md "Directives"; ADR-0014.
+// ---------------------------------------------------------------------------
+async function build174() {
+  const dir = join(FIXTURES, '174-join-before-top');
+  await mkdir(dir, { recursive: true });
+
+  // template.xlsx
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', 'join-before-top'],
+      ['source_sheet', 'Renewals'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+    ]);
+    addSources(wb, [{ name: 'Customers', sheet: 'Customers', table: '1' }]);
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Account';
+    sh.getCell('B1').value = 'Customer';
+    sh.getCell('C1').value = 'Amount';
+    sh.getCell('A2').value = '{{ @join Customers on Customers[Account] = default[Account] }}';
+    sh.getCell('A3').value = '{{ @sort [Amount] desc }}';
+    sh.getCell('A4').value = '{{ @top 2 }}';
+    sh.getCell('A5').value = '{{ [Account] }}';
+    sh.getCell('B5').value = '{{ Customers[Name] }}';
+    sh.getCell('C5').value = '{{ [Amount] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+
+  // data.xlsx — Gamma (400) has no customer; by Amount it ranks second.
+  {
+    const wb = new ExcelJS.Workbook();
+    const ren = wb.addWorksheet('Renewals');
+    ren.getCell('A1').value = 'Account';
+    ren.getCell('B1').value = 'Amount';
+    ren.getCell('A2').value = 'Delta';
+    ren.getCell('B2').value = 200;
+    ren.getCell('A3').value = 'Gamma';
+    ren.getCell('B3').value = 400;
+    ren.getCell('A4').value = 'Beta';
+    ren.getCell('B4').value = 300;
+    ren.getCell('A5').value = 'Acme';
+    ren.getCell('B5').value = 500;
+
+    const cust = wb.addWorksheet('Customers');
+    cust.getCell('A1').value = 'Account';
+    cust.getCell('B1').value = 'Name';
+    cust.getCell('A2').value = 'Acme';
+    cust.getCell('B2').value = 'Acme Logistics';
+    cust.getCell('A3').value = 'Beta';
+    cust.getCell('B3').value = 'Beta Works';
+    cust.getCell('A4').value = 'Delta';
+    cust.getCell('B4').value = 'Delta Foods';
+    await writeBook(wb, join(dir, 'data.xlsx'));
+  }
+
+  // expected.xlsx — join drops Gamma, then sort + top 2 keep Acme and Beta.
+  // Joining after the cut would keep Acme alone.
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Account';
+    sh.getCell('B1').value = 'Customer';
+    sh.getCell('C1').value = 'Amount';
+    sh.getCell('A2').value = 'Acme';
+    sh.getCell('B2').value = 'Acme Logistics';
+    sh.getCell('C2').value = 500;
+    sh.getCell('A3').value = 'Beta';
+    sh.getCell('B3').value = 'Beta Works';
+    sh.getCell('C3').value = 300;
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 175-179 — empty output (ADR-0080)
+//
+// One rule decides an empty block, sheet, and file: what the template names
+// statically renders once; what the data names renders only for data that
+// survived the directives. All five share one source: Seoul's only customer
+// has Amount 100, Busan's has 200.
+// ---------------------------------------------------------------------------
+async function writeRegionData(dir, extra) {
+  const wb = new ExcelJS.Workbook();
+  const sh = wb.addWorksheet('Data');
+  sh.getCell('A1').value = 'Region';
+  sh.getCell('B1').value = 'Customer';
+  sh.getCell('C1').value = 'Amount';
+  sh.getCell('A2').value = 'Seoul';
+  sh.getCell('B2').value = 'Acme';
+  sh.getCell('C2').value = 100;
+  sh.getCell('A3').value = 'Busan';
+  sh.getCell('B3').value = 'Beta';
+  sh.getCell('C3').value = 200;
+  extra?.(wb);
+  await writeBook(wb, join(dir, 'data.xlsx'));
+}
+
+function regionConfig(wb, name, pattern) {
+  addConfig(wb, [
+    ['name', name],
+    ['source_sheet', 'Data'],
+    ['source_table', '1'],
+    ['output_file_pattern', pattern],
+  ]);
+}
+
+// 175 — a sheet with a static name whose block filters to zero rows is kept.
+// The block's rows leave its columns (the N = 0 splice), the footer moves up,
+// and the note in column D, outside the block, stays where it was.
+async function build175() {
+  const dir = join(FIXTURES, '175-empty-block-static-sheet-kept');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    regionConfig(wb, 'empty-block-static-sheet-kept', 'output.xlsx');
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Customer';
+    sh.getCell('B1').value = 'Amount';
+    sh.getCell('A2').value = '{{ @filter [Amount] > 1000 }}';
+    sh.getCell('A3').value = '{{ [Customer] }}';
+    sh.getCell('B3').value = '{{ [Amount] }}';
+    sh.getCell('D3').value = 'Checked by';
+    sh.getCell('A4').value = 'Total';
+    sh.getCell('B4').value = '{{ SUM([Amount]) }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeRegionData(dir);
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Customer';
+    sh.getCell('B1').value = 'Amount';
+    sh.getCell('A2').value = 'Total';
+    sh.getCell('B2').value = 0;
+    sh.getCell('D2').value = 'Checked by';
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+// 176 — a group sheet whose block filters to zero rows is omitted; the
+// static Summary sheet is kept.
+async function build176() {
+  const dir = join(FIXTURES, '176-empty-group-sheet-filter-omitted');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    regionConfig(wb, 'empty-group-sheet-filter-omitted', 'output.xlsx');
+    wb.addWorksheet('Summary').getCell('A1').value = 'Large accounts';
+    const sh = wb.addWorksheet('{{ Region }}');
+    sh.getCell('A1').value = '{{ @filter [Amount] > 150 }}';
+    sh.getCell('A2').value = '{{ [Customer] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeRegionData(dir);
+  {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Summary').getCell('A1').value = 'Large accounts';
+    wb.addWorksheet('Busan').getCell('A1').value = 'Beta';
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+// 177 — a group sheet whose block an inner @join empties is omitted, the same
+// as one a filter empties. Acme has no customer record; Beta does.
+async function build177() {
+  const dir = join(FIXTURES, '177-empty-group-sheet-join-omitted');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    regionConfig(wb, 'empty-group-sheet-join-omitted', 'output.xlsx');
+    addSources(wb, [{ name: 'Customers', sheet: 'Customers', table: '1' }]);
+    wb.addWorksheet('Summary').getCell('A1').value = 'Customers on file';
+    const sh = wb.addWorksheet('{{ Region }}');
+    sh.getCell('A1').value = '{{ @join Customers on Customers[Customer] = default[Customer] }}';
+    sh.getCell('A2').value = '{{ [Customer] }}';
+    sh.getCell('B2').value = '{{ Customers[Name] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeRegionData(dir, (wb) => {
+    const cust = wb.addWorksheet('Customers');
+    cust.getCell('A1').value = 'Customer';
+    cust.getCell('B1').value = 'Name';
+    cust.getCell('A2').value = 'Beta';
+    cust.getCell('B2').value = 'Beta Works';
+  });
+  {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Summary').getCell('A1').value = 'Customers on file';
+    const busan = wb.addWorksheet('Busan');
+    busan.getCell('A1').value = 'Beta';
+    busan.getCell('B1').value = 'Beta Works';
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+// 178 — a file whose sheets are all omitted is not produced. Seoul.xlsx
+// would hold no sheet, so only Busan.xlsx is written.
+async function build178() {
+  const dir = join(FIXTURES, '178-empty-file-skipped');
+  await mkdir(join(dir, 'expected'), { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    regionConfig(wb, 'empty-file-skipped', '{{ Region }}.xlsx');
+    const sh = wb.addWorksheet('{{ Customer }}');
+    sh.getCell('A1').value = '{{ @filter [Amount] > 150 }}';
+    sh.getCell('A2').value = '{{ [Amount] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeRegionData(dir);
+  {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Beta').getCell('A1').value = 200;
+    await writeBook(wb, join(dir, 'expected', 'Busan.xlsx'));
+  }
+}
+
+// 179 — the same rule with a static file name: every group sheet is
+// omitted, so the one file the pattern names has no sheet and is not
+// produced. The empty expected/ directory means zero output files.
+async function build179() {
+  const dir = join(FIXTURES, '179-all-sheets-empty-no-file');
+  await mkdir(join(dir, 'expected'), { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    regionConfig(wb, 'all-sheets-empty-no-file', 'output.xlsx');
+    const sh = wb.addWorksheet('{{ Region }}');
+    sh.getCell('A1').value = '{{ @filter [Amount] > 1000 }}';
+    sh.getCell('A2').value = '{{ [Customer] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeRegionData(dir);
+}
+
+// ---------------------------------------------------------------------------
+// 180 - sheet-group-per-template (#119)
+//
+// Each sheet template splits the file group's rows by its own group keys.
+// The (Region, Customer) template comes first; its groups also carry Region,
+// and a key-subset match used to hand them to the {{ Region }} template, so
+// the Seoul sheet held Acme alone and silently dropped Alpha.
+// Spec section: evaluation.md "Render Phases" (step 5); ADR-0016.
+// ---------------------------------------------------------------------------
+async function build180() {
+  const dir = join(FIXTURES, '180-sheet-group-per-template');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    regionConfig(wb, 'sheet-group-per-template', 'output.xlsx');
+    wb.addWorksheet('{{ Region }}-{{ Customer }}').getCell('A1').value = '{{ [Customer] }}';
+    wb.addWorksheet('{{ Region }}').getCell('A1').value = '{{ [Customer] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Data');
+    sh.addRows([
+      ['Region', 'Customer'],
+      ['Seoul', 'Acme'],
+      ['Seoul', 'Alpha'],
+      ['Busan', 'Beta'],
+    ]);
+    await writeBook(wb, join(dir, 'data.xlsx'));
+  }
+  {
+    const wb = new ExcelJS.Workbook();
+    const sheets = [
+      ['Seoul-Acme', ['Acme']],
+      ['Seoul-Alpha', ['Alpha']],
+      ['Busan-Beta', ['Beta']],
+      ['Seoul', ['Acme', 'Alpha']],
+      ['Busan', ['Beta']],
+    ];
+    for (const [name, values] of sheets) {
+      wb.addWorksheet(name).addRows(values.map((v) => [v]));
+    }
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
 const builders = [
   ['001', build001],
   ['002', build002],
@@ -8147,6 +8504,14 @@ const builders = [
   ['140', build140],
   ['171', build171],
   ['172', build172],
+  ['173', build173],
+  ['174', build174],
+  ['175', build175],
+  ['176', build176],
+  ['177', build177],
+  ['178', build178],
+  ['179', build179],
+  ['180', build180],
 ];
 
 const selected = new Set(process.argv.slice(2));

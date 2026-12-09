@@ -120,7 +120,10 @@ function walkAndEmit(
     // node; depth=0 is the outermost. So `level = keyCount - depth`.
     const level = keyCount - depth;
     events.push({ kind: 'subtotal', level, groupRows });
-    outRows?.push(...groupRows);
+    // #136: append row by row. `push(...groupRows)` passes every row as a
+    // call argument and overflows the engine's argument limit on a large
+    // group.
+    if (outRows) for (const row of groupRows) outRows.push(row);
   }
 }
 
@@ -136,6 +139,15 @@ export function groupRows(
   // Group by file keys
   const fileGroupMap = new Map<string, { key: GroupKey; rows: Row[] }>();
   const fileGroupOrder: string[] = [];
+
+  // ADR-0080: a pattern without file group keys names exactly one file,
+  // which exists even when the source has zero rows. With group keys,
+  // each file is named by rows, so zero rows means zero files.
+  if (fileKeys.length === 0) {
+    const key: GroupKey = { values: {} };
+    fileGroupMap.set(groupKeyStr(key), { key, rows: [] });
+    fileGroupOrder.push(groupKeyStr(key));
+  }
 
   for (const row of rows) {
     const fk = extractKey(row, fileKeys);
@@ -157,10 +169,13 @@ export function groupRows(
 
     for (const st of sheetTemplates) {
       if (st.groupKeys.length === 0) {
-        sheetGroups.push({ key: { values: {} }, rows: fileRows });
+        sheetGroups.push({ template: st.originalName, key: { values: {} }, rows: fileRows });
       } else {
-        const subGroups = groupByKeysOrdered(fileRows, st.groupKeys);
-        sheetGroups.push(...subGroups);
+        // #136: one sheet group per distinct key — no spread, the count
+        // scales with the data.
+        for (const sg of groupByKeysOrdered(fileRows, st.groupKeys, st.originalName)) {
+          sheetGroups.push(sg);
+        }
       }
     }
 
@@ -170,7 +185,7 @@ export function groupRows(
   return { fileGroups: result };
 }
 
-function groupByKeysOrdered(rows: Row[], keys: string[]): SheetGroup[] {
+function groupByKeysOrdered(rows: Row[], keys: string[], template: string): SheetGroup[] {
   const map = new Map<string, SheetGroup>();
   const order: string[] = [];
 
@@ -179,7 +194,7 @@ function groupByKeysOrdered(rows: Row[], keys: string[]): SheetGroup[] {
     const gkStr = groupKeyStr(gk);
 
     if (!map.has(gkStr)) {
-      map.set(gkStr, { key: gk, rows: [] });
+      map.set(gkStr, { template, key: gk, rows: [] });
       order.push(gkStr);
     }
     map.get(gkStr)!.rows.push(row);
@@ -214,9 +229,11 @@ function extractKey(row: Row, keys: string[]): GroupKey {
 }
 
 function groupKeyStr(key: GroupKey): string {
-  if (Object.keys(key.values).length === 0) return '__default__';
-  return Object.keys(key.values)
-    .sort()
-    .map((k) => `${k}=${key.values[k]}`)
-    .join('|');
+  // Values can contain both separators and column names. Encode tuples
+  // rather than concatenating them so distinct groups cannot alias.
+  return JSON.stringify(
+    Object.keys(key.values)
+      .sort()
+      .map((k) => [k, key.values[k]]),
+  );
 }

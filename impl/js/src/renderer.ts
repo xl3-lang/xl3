@@ -13,14 +13,24 @@ import type {
 import { normalizeTemplate } from './normalizer.js';
 import { evalCell, evalCellAt } from './template-eval.js';
 import { applyDirectives } from './data-transform.js';
-import { canonicalString, isErrorCellMarker, isHyperlinkMarker } from './functions.js';
+import {
+  buildEqualityIndex,
+  canonicalString,
+  isEmpty,
+  isErrorCellMarker,
+  isHyperlinkMarker,
+} from './functions.js';
 import { xtlError } from './error-codes.js';
+import { configReadValues } from './parser.js';
 import type { FileGroup } from './grouper.js';
 import { partitionByGroupKeys, planEmissionEvents } from './grouper.js';
 import type { SourceData } from './reader.js';
 import {
   ExcelJsWorkbookDocument,
+  deleteBlockRows,
+  detachOutsideMerges,
   extendRangesForExpansion,
+  removeRowsFromRanges,
   sanitizeFilename,
   sanitizeSheetName,
   type WorkbookDocument,
@@ -94,11 +104,22 @@ function unshareFormula(value: ExcelJS.CellValue, sheet: ExcelJS.Worksheet): Exc
   return value;
 }
 
+/** One sheet a file group produces (see `Renderer.planSheets`). */
+export interface PlannedSheet {
+  st: SheetTemplate;
+  sg: SheetGroup;
+  /** Final sheet name, sanitized. */
+  name: string;
+  /** True for a group sheet cloned from its template sheet. */
+  clone: boolean;
+}
+
 export class Renderer {
   private parsed: ParsedTemplate;
   private columns: Set<string>;
   private listSheets: Record<string, string[]>;
   private sources: Record<string, SourceData>;
+  private configValues: Record<string, string>;
 
   constructor(
     parsed: ParsedTemplate,
@@ -109,6 +130,7 @@ export class Renderer {
     this.columns = columns;
     this.listSheets = parsed.listSheets;
     this.sources = sources;
+    this.configValues = configReadValues(parsed.meta, parsed.configVars);
   }
 
   /** Generate a preview-safe filename for a file group (no full render). */
@@ -121,88 +143,108 @@ export class Renderer {
     return this.renderFilenameDetail(fileGroup.key, fileGroup).warnings;
   }
 
-  /** Generate a preview-safe sheet name from sheet templates and a group key. */
-  previewSheetName(sheetTemplates: SheetTemplate[], sheetKey: GroupKey): string {
-    let sheetName = 'Sheet';
-    for (const st of sheetTemplates) {
-      if (st.groupKeys.length > 0) {
-        sheetName = st.originalName.replace(
-          /\{\{\s*(.+?)\s*\}\}/g,
-          (_, expr) => sheetKey.values[expr.trim()] || expr,
+  /**
+   * The sheets a file group produces, in output order, with their final
+   * names. `renderFile` renders exactly this list and `preview()` lists
+   * it, so the two cannot disagree on which sheets exist (ADR-0080).
+   */
+  planSheets(fileGroup: FileGroup): PlannedSheet[] {
+    // Names the output workbook already holds before any group sheet is
+    // added: every template sheet except the reserved ones, hidden
+    // pass-through sheets included. Excel compares sheet names without
+    // case, so `seoul` and `Seoul` collide; the later one is skipped
+    // (ADR-0021 § "Sheet-name collisions").
+    const taken = new Set(
+      this.parsed.workbook.worksheets
+        .filter((ws) => !/^__[a-z]+__$/.test(ws.name))
+        .map((ws) => ws.name.toLowerCase()),
+    );
+    const planned: PlannedSheet[] = [];
+
+    for (const st of this.parsed.sheetTemplates) {
+      const matchingGroups = findSheetGroups(fileGroup.sheetGroups, st);
+      if (st.groupKeys.length === 0) {
+        // ADR-0080: a sheet with a static name renders once, even when
+        // its blocks have no rows; the static cells still evaluate.
+        if (matchingGroups[0]) {
+          planned.push({ st, sg: matchingGroups[0], name: st.originalName, clone: false });
+        }
+        continue;
+      }
+      for (const sg of matchingGroups) {
+        // ADR-0080: omit a group sheet when every block is empty after
+        // its directives, whether a filter, a join, or @top emptied it.
+        if (!this.hasSheetRows(st, sg.rows)) continue;
+        const name = sanitizeSheetName(
+          this.renderString(st.originalName, mergeContexts(fileGroup.key, sg.key)),
         );
-      } else {
-        sheetName = st.originalName;
+        // Several templates can share a group key and render one name.
+        if (taken.has(name.toLowerCase())) continue;
+        taken.add(name.toLowerCase());
+        planned.push({ st, sg, name, clone: true });
       }
     }
-    return sheetName;
+    return planned;
   }
 
-  async renderFile(fileGroup: FileGroup): Promise<OutputFile> {
+  /**
+   * The rows each data block of a sheet renders, in `st.blocks` order —
+   * the one pipeline that rendering, sheet omission, and preview share.
+   * A sheet without a data block yields a single entry: its group rows
+   * after the sheet's directives.
+   */
+  sheetBlockRows(st: SheetTemplate, groupRows: Row[]): Row[][] {
+    // Mirrors the dispatch in `renderSheet`: one down block (or none)
+    // uses the sheet's directives; the block renderer uses each block's.
+    if (st.blocks.length <= 1 && !st.blocks.some((b) => b.direction === 'right')) {
+      return [this.rowsForBlock(st.blocks[0], groupRows, st.directives)];
+    }
+    return st.blocks.map((block) => this.rowsForBlock(block, groupRows, block.directives));
+  }
+
+  /**
+   * ADR-0080: a sheet named by a group key renders only when at least
+   * one of its blocks keeps a row after every directive. A sheet with a
+   * static name is never omitted.
+   */
+  hasSheetRows(st: SheetTemplate, groupRows: Row[]): boolean {
+    return this.sheetBlockRows(st, groupRows).some((rows) => rows.length > 0);
+  }
+
+  private rowsForBlock(
+    block: DataBlock | undefined,
+    groupRows: Row[],
+    directives: SheetTemplate['directives'],
+  ): Row[] {
+    const activeSource = block?.source ?? 'default';
+    const rows = activeSource === 'default' ? groupRows : (this.sources[activeSource]?.rows ?? []);
+    // Joining precedes filter/sort/top: unmatched rows must not consume
+    // the top-N budget. Keep preview and rendering on the same pipeline.
+    return applyDirectives(this.applyJoin(rows, block), directives, this.listSheets);
+  }
+
+  /**
+   * Render one file group. Returns `null` when no sheet template
+   * produced a sheet (ADR-0080): a workbook needs at least one sheet,
+   * so the file is skipped rather than written empty.
+   */
+  async renderFile(fileGroup: FileGroup): Promise<OutputFile | null> {
+    const plan = this.planSheets(fileGroup);
+    if (plan.length === 0) return null;
+
     const document = await ExcelJsWorkbookDocument.fromTemplate(this.parsed.workbook);
     document.removeAuxiliarySheets();
 
-    const sheetsToDelete: string[] = [];
-
-    for (const st of this.parsed.sheetTemplates) {
-      // ADR-0068: multi-block sheets can't be sheet-pruned by applying
-      // ALL directives at sheet level — each @block has its own
-      // per-block @filter via proximity scoping (ADR-0069), so the
-      // sheet-level pipeline is meaningless (would AND every block's
-      // filter together, producing 0 rows even when each block has
-      // matches). Multi-block sheets always render.
-      const isMultiBlockSheet = st.blocks.length > 1;
-      if (st.groupKeys.length === 0) {
-        const matchingGroups = findSheetGroups(fileGroup.sheetGroups, st);
-        if (matchingGroups.length >= 1) {
-          // Skip sheet if filtered data count is 0 (single-block path only)
-          if (!isMultiBlockSheet) {
-            const filteredRows = applyDirectives(
-              matchingGroups[0].rows,
-              st.directives,
-              this.listSheets,
-            );
-            if (filteredRows.length === 0) {
-              document.removeWorksheet(st.originalName);
-              continue;
-            }
-          }
-          const sheet = document.getWorksheet(st.originalName);
-          if (sheet) {
-            this.renderSheet(document, sheet, st, matchingGroups[0], fileGroup.key);
-          }
-        }
-      } else {
-        const matchingGroups = findSheetGroups(fileGroup.sheetGroups, st);
-        sheetsToDelete.push(st.originalName);
-
-        for (const sg of matchingGroups) {
-          // Skip sheet if filtered data count is 0 (single-block path only)
-          if (!isMultiBlockSheet) {
-            const filteredRows = applyDirectives(sg.rows, st.directives, this.listSheets);
-            if (filteredRows.length === 0) continue;
-          }
-
-          const sheetName = this.renderString(
-            st.originalName,
-            mergeContexts(fileGroup.key, sg.key),
-          );
-          const sanitized = sanitizeSheetName(sheetName);
-
-          // Skip if this exact sheet name was already created
-          // (can happen when multiple templates share the same group key)
-          if (document.hasWorksheet(sanitized)) continue;
-
-          const newSheet = document.cloneWorksheet(st.originalName, sanitized);
-          if (!newSheet) continue;
-
-          this.renderSheet(document, newSheet, st, sg, fileGroup.key);
-        }
-      }
+    for (const { st, sg, name, clone } of plan) {
+      const sheet = clone
+        ? document.cloneWorksheet(st.originalName, name)
+        : document.getWorksheet(name);
+      if (sheet) this.renderSheet(document, sheet, st, sg, fileGroup.key);
     }
 
     // Delete template sheets used for dynamic generation
-    for (const name of sheetsToDelete) {
-      document.removeWorksheet(name);
+    for (const st of this.parsed.sheetTemplates) {
+      if (st.groupKeys.length > 0) document.removeWorksheet(st.originalName);
     }
 
     const filenameInfo = this.renderFilenameDetail(fileGroup.key, fileGroup);
@@ -236,6 +278,9 @@ export class Renderer {
     for (const rowNum of sortedDirectiveRows) {
       document.spliceRowsPreservingMerges(sheet, rowNum, 1);
     }
+    // #124: the splice moves cells, not CF / DV coordinates. Move those too,
+    // so they stay on the cells they were written for.
+    removeRowsFromRanges(sheet, uniqueDirectiveRows);
 
     // Adjust row positions after directive row removal
     const adjustRow = (row: number) => {
@@ -243,6 +288,9 @@ export class Renderer {
       const removed = uniqueDirectiveRows.filter((r) => r < row).length;
       return row - removed;
     };
+
+    // Same rows that decided whether this sheet renders (ADR-0080).
+    const blockRows = this.sheetBlockRows(st, sg.rows);
 
     // ADR-0067/0068: multi-block path. Route to the per-block renderer
     // when either (a) any block is `@repeat right` horizontal, or
@@ -260,6 +308,41 @@ export class Renderer {
         endRow: adjustRow(b.endRow),
         directiveRows: [],
       }));
+
+      // Evaluate static cells in template coordinates, before block expansion
+      // moves footers or produces data that itself contains {{...}} text.
+      const allFilteredRows = applyDirectives(
+        sg.rows,
+        st.directives.filter((d) => d.kind !== 'repeat'),
+        this.listSheets,
+      );
+      const finalStaticCtx = this.buildStaticContext(fileKey, { ...sg, rows: allFilteredRows });
+      sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+          // A slave outside a block can still belong to a data cell inside it.
+          // Evaluate only masters so the slave cannot overwrite its context.
+          if (cell.isMerged && cell.master.address !== cell.address) return;
+          if (
+            adjustedBlocks.some(
+              (b) =>
+                rowNumber >= b.startRow &&
+                rowNumber <= b.endRow &&
+                colNumber >= b.templateColStart &&
+                colNumber <= b.templateColEnd,
+            )
+          )
+            return;
+          const val = cellString(cell.value);
+          if (VAR_PATTERN.test(val)) {
+            const normalized = normalizeTemplate(val, this.columns);
+            cell.value = renderCellValue(
+              normalized,
+              evalCellAt(sheet.name, cell.address, normalized, finalStaticCtx),
+              cell.style,
+            );
+          }
+        });
+      });
 
       // Apply directives per block and render.
       // ADR-0066 (column-scoped splice) + ADR-0068 (multi-block):
@@ -281,18 +364,8 @@ export class Renderer {
         return acc;
       };
 
-      for (const block of adjustedBlocks) {
-        const blockDirectives = block.directives.filter(
-          (d) => d.kind !== 'repeat' && d.kind !== 'source' && d.kind !== 'join',
-        );
-        // ADR-0012: a block scoped to a non-default source iterates that
-        // source's full row set rather than the file/sheet group rows.
-        const blockRows =
-          block.source === 'default' ? sg.rows : (this.sources[block.source]?.rows ?? []);
-        const directiveFiltered = applyDirectives(blockRows, blockDirectives, this.listSheets);
-        // ADR-0014: apply inner join — keep only primary rows with a
-        // matching joined row, and stash the paired row for ctx assembly.
-        const filteredRows = this.applyJoin(directiveFiltered, block);
+      for (const [index, block] of adjustedBlocks.entries()) {
+        const filteredRows = blockRows[index]!;
         const staticCtx = this.buildStaticContext(
           fileKey,
           { ...sg, rows: filteredRows },
@@ -311,10 +384,10 @@ export class Renderer {
           };
           if (filteredRows.length === 0) {
             if (shiftedBlock.startRow > 0) {
-              document.spliceRowsPreservingMerges(sheet, shiftedBlock.startRow, 1);
+              deleteBlockRows(sheet, shiftedBlock);
               expansionShifts.push({
                 range: { start: block.templateColStart, end: block.templateColEnd },
-                delta: -1,
+                delta: -(shiftedBlock.endRow - shiftedBlock.startRow + 1),
               });
             }
           } else {
@@ -324,14 +397,14 @@ export class Renderer {
               dataEndRow: shiftedBlock.endRow,
               directiveRows: [],
             };
-            const before = sheet.actualRowCount;
-            this.renderDataRows(document, sheet, asSt, filteredRows, block.source, block);
-            const after = sheet.actualRowCount;
-            const templateRowCount = shiftedBlock.endRow - shiftedBlock.startRow + 1;
-            const groupDir = block.directives.find((d) => d.kind === 'group');
-            const delta = groupDir
-              ? after - before - templateRowCount
-              : filteredRows.length - templateRowCount;
+            const delta = this.renderDataRows(
+              document,
+              sheet,
+              asSt,
+              filteredRows,
+              block.source,
+              block,
+            );
             expansionShifts.push({
               range: { start: block.templateColStart, end: block.templateColEnd },
               delta,
@@ -339,41 +412,12 @@ export class Renderer {
           }
         }
       }
-
-      // Render static rows (those not in any block)
-      // Static rendering needs final context
-      const allFilteredRows = applyDirectives(
-        sg.rows,
-        st.directives.filter((d) => d.kind !== 'repeat'),
-        this.listSheets,
-      );
-      const finalStaticCtx = this.buildStaticContext(fileKey, { ...sg, rows: allFilteredRows });
-      sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-        // Skip rows that belong to data blocks (approximate — blocks may have shifted)
-        let inBlock = false;
-        for (const b of adjustedBlocks) {
-          if (rowNumber >= b.startRow && rowNumber <= b.endRow) {
-            inBlock = true;
-            break;
-          }
-        }
-        if (inBlock) return;
-        row.eachCell({ includeEmpty: false }, (cell) => {
-          const val = cellString(cell.value);
-          if (VAR_PATTERN.test(val)) {
-            const normalized = normalizeTemplate(val, this.columns);
-            cell.value = renderCellValue(
-              normalized,
-              evalCellAt(sheet.name, cell.address, normalized, finalStaticCtx),
-              cell.style,
-            );
-          }
-        });
-      });
     } else {
-      // Legacy: single down-block rendering
-      const adjustedStartRow = adjustRow(st.dataStartRow);
-      const adjustedEndRow = adjustRow(st.dataEndRow);
+      // The declared block owns its full rectangle, including rows without
+      // markers. The legacy fields describe only the inferred marker span.
+      const downBlock = st.blocks.find((b) => b.direction === 'down');
+      const adjustedStartRow = adjustRow(downBlock?.startRow ?? st.dataStartRow);
+      const adjustedEndRow = adjustRow(downBlock?.endRow ?? st.dataEndRow);
 
       const adjustedSt: SheetTemplate = {
         ...st,
@@ -384,29 +428,29 @@ export class Renderer {
 
       // ADR-0012: pick the active source from the (single) down block;
       // legacy templates default to `default`.
-      const downBlock = st.blocks.find((b) => b.direction === 'down');
       const activeSource = downBlock?.source ?? 'default';
-      const blockRows =
-        activeSource === 'default' ? sg.rows : (this.sources[activeSource]?.rows ?? []);
-      const directiveFiltered = applyDirectives(blockRows, st.directives, this.listSheets);
-      // ADR-0014: apply inner join when the block has one.
-      const filteredRows = this.applyJoin(directiveFiltered, downBlock);
+      const filteredRows = blockRows[0]!;
       const staticCtx = this.buildStaticContext(
         fileKey,
         { ...sg, rows: filteredRows },
         activeSource,
       );
 
-      // Render static rows
+      // Outside-column cells remain static even beside a multi-row block.
+      const colStart = downBlock?.templateColStart ?? 0;
+      const colEnd = downBlock?.templateColEnd ?? 0;
+      const hasColScope = colStart > 0 && colEnd > 0;
       sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-        if (
-          adjustedSt.dataStartRow > 0 &&
-          rowNumber >= adjustedSt.dataStartRow &&
-          rowNumber <= adjustedSt.dataEndRow
-        ) {
-          return;
-        }
-        row.eachCell({ includeEmpty: false }, (cell) => {
+        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+          if (cell.isMerged && cell.master.address !== cell.address) return;
+          if (
+            adjustedStartRow > 0 &&
+            rowNumber >= adjustedStartRow &&
+            rowNumber <= adjustedEndRow &&
+            (!hasColScope || (colNumber >= colStart && colNumber <= colEnd))
+          ) {
+            return;
+          }
           const val = cellString(cell.value);
           if (VAR_PATTERN.test(val)) {
             const normalized = normalizeTemplate(val, this.columns);
@@ -421,14 +465,12 @@ export class Renderer {
 
       // Render data rows
       if (adjustedSt.dataStartRow === 0 || filteredRows.length === 0) {
-        if (formulas?.hasFormulas && adjustedSt.dataStartRow > 0) {
-          throw xtlError(
-            'xl3/formula/invalid-reference',
-            `${sheet.name}: formula_mode=adjust cannot retain formulas after the block emits zero records`,
-          );
-        }
-        if (adjustedSt.dataStartRow > 0) {
-          document.spliceRowsPreservingMerges(sheet, adjustedSt.dataStartRow, 1);
+        if (adjustedSt.dataStartRow > 0 && downBlock) {
+          deleteBlockRows(sheet, {
+            ...downBlock,
+            startRow: adjustedStartRow,
+            endRow: adjustedEndRow,
+          });
         }
         formulas?.apply(sheet, 0);
         return;
@@ -446,13 +488,13 @@ export class Renderer {
     dataRows: Row[],
     activeSource = 'default',
     block?: DataBlock,
-  ) {
+  ): number {
     // ADR-0038 dispatch: a block carrying a `@group` directive or
     // any @subtotal rows takes the grouped emission path.
     const groupDir = block?.directives.find((d) => d.kind === 'group');
     const subtotalOffsets = block?.subtotalRowOffsets ?? [];
     if (groupDir && groupDir.kind === 'group') {
-      this.renderGroupedDataRows(
+      return this.renderGroupedDataRows(
         document,
         sheet,
         st,
@@ -462,7 +504,6 @@ export class Renderer {
         subtotalOffsets,
         block,
       );
-      return;
     }
     if (subtotalOffsets.length > 0) {
       throw xtlError('xl3/subtotal/outside-group', '@subtotal requires an active @group directive');
@@ -508,6 +549,7 @@ export class Renderer {
         // ADR-0066: only capture cells inside the block's col-range.
         // Outside cells are preserved naturally (we don't touch them).
         if (!isInsideCol(colNumber)) return;
+        if (cell.isMerged && !isInsideCol(Number(cell.master.col))) return;
         const val = cellString(cell.value);
         const style = cell.style;
         // Only track if it has a value or a non-empty style
@@ -528,6 +570,10 @@ export class Renderer {
     const totalTargetRows = dataRows.length * templateRowCount;
     const insertCount = Math.max(0, totalTargetRows - templateRowCount);
     const insertPoint = st.dataStartRow + templateRowCount;
+    const restoreOutsideMerges =
+      hasColScope && insertCount > 0
+        ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd)
+        : undefined;
 
     type OutsideCellSnap = {
       row: number;
@@ -660,12 +706,19 @@ export class Renderer {
       }
     }
 
+    restoreOutsideMerges?.();
+
     // 6. ADR-0040 (ROADMAP G5): stretch conditional-formatting and
     // data-validation ranges authored against the block's template rows.
     // Runs last, and reads template coordinates directly: the splice
     // moves cells but leaves both collections addressed as authored, so
     // there is no shift to compensate for here.
-    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertCount);
+    // With several blocks on the sheet, only the ranges in this block's
+    // columns are this block's to extend.
+    const rangeCols =
+      st.blocks.length > 1 && hasColScope ? { start: colStart, end: colEnd } : undefined;
+    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertCount, rangeCols);
+    return insertCount;
   }
 
   /**
@@ -684,7 +737,7 @@ export class Renderer {
     groupKeys: string[],
     subtotalOffsets: number[],
     block?: DataBlock,
-  ) {
+  ): number {
     const templateRowCount = st.dataEndRow - st.dataStartRow + 1;
 
     if (subtotalOffsets.length > groupKeys.length) {
@@ -721,6 +774,7 @@ export class Renderer {
       >();
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
         if (!isInsideCol(colNumber)) return;
+        if (cell.isMerged && !isInsideCol(Number(cell.master.col))) return;
         const val = cellString(cell.value);
         const style = cell.style;
         if (val || (style && Object.keys(style).length > 0)) {
@@ -744,7 +798,7 @@ export class Renderer {
       // Degenerate: only subtotal rows in the block. Remove the
       // template rows and stop — there is no per-row content to clone.
       document.spliceRowsPreservingMerges(sheet, st.dataStartRow, templateRowCount);
-      return;
+      return -templateRowCount;
     }
 
     // 3. Partition + plan emission.
@@ -761,7 +815,7 @@ export class Renderer {
     // Empty source after filter/sort: drop the block entirely.
     if (totalOutputRows === 0) {
       document.spliceRowsPreservingMerges(sheet, st.dataStartRow, templateRowCount);
-      return;
+      return -templateRowCount;
     }
 
     // ADR-0066: snapshot outside-block cells before splice (same as
@@ -775,6 +829,10 @@ export class Renderer {
     };
     const outsideSnapshots: OutsideCellSnap[] = [];
     const insertDelta = totalOutputRows - templateRowCount; // can be ±
+    const restoreOutsideMerges =
+      hasColScope && insertDelta !== 0
+        ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd)
+        : undefined;
 
     if (hasColScope && insertDelta !== 0) {
       const firstShiftRow =
@@ -886,10 +944,15 @@ export class Renderer {
       }
     }
 
+    restoreOutsideMerges?.();
+
     // ADR-0040 (ROADMAP G5), grouped path. The delta here counts the
     // subtotal and repeated group rows too, which is correct: the rule is
     // stated over rows the block grew by, not over data records.
-    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertDelta);
+    const rangeCols =
+      st.blocks.length > 1 && hasColScope ? { start: colStart, end: colEnd } : undefined;
+    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertDelta, rangeCols);
+    return insertDelta;
   }
 
   private renderDataCols(
@@ -908,22 +971,39 @@ export class Renderer {
     const tColStart = block.templateColStart;
     const tColEnd = block.templateColEnd;
 
-    if (tColStart === 0 || dataRows.length === 0) return;
+    if (tColStart === 0) return;
+    if (dataRows.length === 0) {
+      // ADR-0080: a right block over zero rows renders no record. Its
+      // template cells stay in place but empty, so no `{{ }}` text leaks.
+      for (let r = startRow; r <= endRow; r++) {
+        for (let c = tColStart; c <= tColEnd; c++) sheet.getRow(r).getCell(c).value = null;
+      }
+      return;
+    }
 
     // Read template cells: for each row in block, read the template column range
-    const templateData: Map<
-      number,
-      Map<number, { template: string; style: Partial<ExcelJS.Style> }>
-    > = new Map();
+    type TemplateCell = {
+      template: string;
+      rawValue: ExcelJS.CellValue;
+      style: Partial<ExcelJS.Style>;
+    };
+    const templateData: Map<number, Map<number, TemplateCell>> = new Map();
     const colWidths: Map<number, number | undefined> = new Map();
 
     for (let r = startRow; r <= endRow; r++) {
       const row = sheet.getRow(r);
-      const rowCells = new Map<number, { template: string; style: Partial<ExcelJS.Style> }>();
+      const rowCells = new Map<number, TemplateCell>();
       for (let c = tColStart; c <= tColEnd; c++) {
         const cell = row.getCell(c);
         const val = cellString(cell.value);
-        rowCells.set(c, { template: val, style: cell.style ? { ...cell.style } : {} });
+        rowCells.set(c, {
+          template: val,
+          // #122: keep the original CellValue for cells without a marker,
+          // as the down-repeat path does. Issue #46: a shared formula is
+          // made standalone before it is cloned across records.
+          rawValue: unshareFormula(cell.value, sheet),
+          style: cell.style ? { ...cell.style } : {},
+        });
       }
       templateData.set(r, rowCells);
     }
@@ -951,14 +1031,19 @@ export class Renderer {
           if (VAR_PATTERN.test(tmpl.template)) {
             const normalized = normalizeTemplate(tmpl.template, this.columns);
             // Use row data for [field], static context for aggregates.
-            const ctx = { ...staticCtx, ...rowData };
+            // #134: `__rownum` is the 1-based record index ROW() reads,
+            // the same value the down-repeat path provides.
+            const ctx = { ...staticCtx, ...rowData, __rownum: i + 1 };
             cell.value = renderCellValue(
               normalized,
               evalCellAt(sheet.name, cell.address, normalized, ctx),
               tmpl.style,
             );
           } else if (tmpl.template) {
-            cell.value = tmpl.template as ExcelJS.CellValue;
+            // ADR-0046 (#122): re-emit the ORIGINAL CellValue, so a number,
+            // Boolean, date, formula, or rich-text cell keeps its type in
+            // every record instead of becoming `String(value)`.
+            cell.value = tmpl.rawValue;
           }
 
           if (Object.keys(tmpl.style).length > 0) {
@@ -983,7 +1068,8 @@ export class Renderer {
   // aggregates like `SUM(Customers[Amount])` can resolve at eval time.
   private reservedSheetCtx(): Record<string, unknown> {
     return {
-      __config__: this.parsed.configVars,
+      // ADR-0056: system keys are readable alongside author-defined rows.
+      __config__: this.configValues,
       __inputs__: this.parsed.resolvedInputs ?? {},
       __lists__: this.parsed.listSheets,
       __sources__: this.sources,
@@ -998,20 +1084,15 @@ export class Renderer {
     const join = block?.join;
     if (!join) return rows;
     const joinedRows = this.sources[join.joinedSource]?.rows ?? [];
-    // Build an index by the joined-source key for O(1) match lookup.
-    const index = new Map<string, Row>();
-    for (const r of joinedRows) {
-      const v = r[join.joinedKey];
-      if (v === null || v === undefined) continue;
-      const key = canonicalString(v);
-      if (!index.has(key)) index.set(key, r);
-    }
+    // ADR-0014 (#129): pair each primary row with the FIRST joined row
+    // whose key compares equal under ADR-0009 — `"01"` and `1` are the
+    // same key. An empty key never matches.
+    const index = buildEqualityIndex(joinedRows, join.joinedKey);
     const matched: Row[] = [];
     for (const primary of rows) {
       const v = primary[join.primaryKey];
-      if (v === null || v === undefined) continue;
-      const key = canonicalString(v);
-      const joined = index.get(key);
+      if (isEmpty(v)) continue;
+      const joined = index.find(v);
       if (!joined) continue; // inner: drop unmatched
       matched.push({
         ...primary,
@@ -1067,6 +1148,10 @@ export class Renderer {
           // ADR-0009: filename-pattern context uses canonical string form.
           data[k] = canonicalString(v);
         }
+      } else {
+        // ADR-0080: with zero rows there is no first row; source columns
+        // evaluate as empty instead of leaking their names.
+        for (const column of this.columns) data[column] = '';
       }
     }
 
@@ -1079,13 +1164,9 @@ function mergeContexts(a: GroupKey, b: GroupKey): Record<string, string> {
 }
 
 function findSheetGroups(groups: SheetGroup[], st: SheetTemplate): SheetGroup[] {
-  if (st.groupKeys.length === 0) {
-    return groups.filter((g) => Object.keys(g.key.values).length === 0);
-  }
-  return groups.filter((g) => {
-    if (Object.keys(g.key.values).length === 0) return false;
-    return st.groupKeys.every((k) => k in g.key.values);
-  });
+  // #119: match by producing template, not by key subset — a template
+  // with keys (Region, Customer) yields groups that also carry Region.
+  return groups.filter((g) => g.template === st.originalName);
 }
 
 function renderCellValue(

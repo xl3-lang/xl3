@@ -8,7 +8,7 @@ export interface TemplateMeta {
   source_table?: string;
   output_file_pattern: string;
   match_pattern: string;
-  /** ADR-0080: opt in to bounded A1 formula reference adjustment. */
+  /** ADR-0081: opt in to bounded A1 formula reference adjustment. */
   formula_mode?: 'preserve' | 'adjust';
 }
 
@@ -392,6 +392,12 @@ export interface GroupKey {
 }
 
 export interface SheetGroup {
+  /**
+   * `originalName` of the sheet template that produced this group. Each
+   * template renders only its own groups: another template's groups can
+   * carry the same keys and more, but hold a different row split (#119).
+   */
+  template: string;
   key: GroupKey;
   rows: Row[];
 }

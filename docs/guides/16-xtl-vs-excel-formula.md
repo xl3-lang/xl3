@@ -21,18 +21,29 @@ formulas will not receive precomputed results from xl3.
 
 The first version rejects multiple/horizontal/grouped blocks on a sheet
 containing formulas, explicit sheet references, defined names, structured
-references, array/spill formulas, INDIRECT and OFFSET. Partial multi-row
-record ranges and ranges crossing stationary side columns are also rejected.
-Errors identify the template sheet and cell where applicable. Existing
-empty-source behavior is unchanged; a retained sheet emptied by a join is
-rejected in this mode. JS supports this mode; automatic backend selection
-uses JS and explicit WASM fails.
+references, whole-row ranges, array/spill formulas, INDIRECT and OFFSET.
+Partial multi-row record ranges and ranges crossing stationary side columns
+are also rejected.
+Errors identify the template sheet and cell where applicable. Empty blocks
+follow ADR-0080: static sheets and unrelated formulas remain, while formulas
+inside the deleted block emit no copies. Formulas and surviving references
+below the block move upward. A reference to a deleted cell, including a
+range endpoint, raises `xl3/formula/invalid-reference`; ranges whose endpoints
+survive can shrink. JS supports this mode; automatic backend selection uses
+JS and explicit WASM fails.
 
 Leave the setting absent, or use `preserve`, for the existing behavior
 described below. Test a copy of an existing template before enabling
-adjustment. Full rules: [ADR-0080](../../spec/decisions/0080-opt-in-formula-adjustment.md).
+adjustment. Full rules: [ADR-0081](../../spec/decisions/0081-opt-in-formula-adjustment.md).
+
+`formula_mode` is now a reserved config key. If an older template used that
+name for an author-defined variable, rename the row and its references before
+upgrading, even if you leave adjustment disabled. Other values now fail with
+`xl3/formula/invalid-mode`.
 
 ## Common gotchas — start here
+
+The formula-preservation examples below describe the default `preserve` mode.
 
 You probably arrived here because something didn't work the way
 you expected. The most likely cases:

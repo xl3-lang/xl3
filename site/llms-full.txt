@@ -2,8 +2,8 @@
 
 > xl3 is an open-source declarative Excel template engine. It is not a workbook API: the layout and transformation rules live in an ordinary `.xlsx` template, and `convertJson(template, sourceObject)` binds application-owned data to produce deterministic `.xlsx` output. The reference implementation is published on npm as `@xl3-lang/xl3`.
 
-Version: 1.0.0-rc.1 (release candidate). Final 1.0 earliest target: November 28, 2026.
-Spec: 80 ADRs, 173 conformance fixtures, MIT license.
+Version: 1.0.0-rc.3 (release candidate). Final 1.0 earliest target: November 28, 2026.
+Spec: 81 ADRs, 181 conformance fixtures, MIT license.
 Repository: https://github.com/xl3-lang/xl3
 Website: https://xl3.io
 
@@ -302,6 +302,10 @@ Two `@block` rectangles on the same sheet MUST NOT overlap.
 | `xl3/block/overlap` | Two `@block` rectangles overlap on the same sheet |
 | `xl3/block/empty-table` | `@block` rectangle contains no `{{ ... }}` marker cells |
 | `xl3/cell/numfmt-coercion` | Source-side Excel error sentinel in a number/date-format single-expression cell |
+| `xl3/formula/invalid-mode` | `formula_mode` is not `preserve` or `adjust` |
+| `xl3/formula/unsupported-reference` | A native formula uses syntax outside adjustment mode's supported A1 subset |
+| `xl3/formula/unsupported-layout` | A formula-bearing sheet uses a layout outside adjustment mode's single vertical, ungrouped block scope |
+| `xl3/formula/invalid-reference` | An adjusted reference targets a deleted cell, exceeds Excel bounds, or directly depends on its own value |
 
 ---
 
@@ -343,9 +347,23 @@ References to reserved-sheet contents use the form `__sheet__[key]`:
 | `source_table` | Source table selector | `1`, `A1:D`, `B5:H200` |
 | `output_file_pattern` | Output filename template | `{{ [Customer] }}_report.xlsx` |
 | `match_pattern` | Batch matching pattern | `Orders*` |
+| `formula_mode` | Native formula reference policy; omitted means `preserve`, opt-in `adjust` follows ADR-0081 | `adjust` |
 | any other key | Author-defined value | `title = Q2 Sales` |
 
 Author-defined values are referenced as `{{ __config__[key] }}`.
+
+`formula_mode=adjust` translates supported A1 references for a single vertical,
+ungrouped block, including multi-row records and footer ranges. It clears formula
+caches and requests recalculation on open; xl3 does not calculate Excel formulas.
+Unsupported references and layouts fail with diagnostics. Empty blocks follow
+ADR-0080: unrelated static formulas remain, while references to deleted cells or
+deleted range endpoints raise `xl3/formula/invalid-reference`. JS supports the
+mode; auto selects JS and explicit WASM fails. See ADR-0081 for the full rules.
+
+The `formula_mode` key is now reserved. Existing author-defined variables using
+that name must be renamed before upgrading, even without enabling adjustment.
+Reading `__config__[formula_mode]` yields the declared value, or an empty string
+when omitted; its rendering default remains `preserve`.
 
 ### External Data Sources (`__sources__` sheet)
 

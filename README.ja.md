@@ -6,7 +6,7 @@
 > 単一のライブラリではなく、実装に依存しないオープンな標準として。
 
 **ステータス:** リリース候補 · **XTL spec 0.1 (draft)** · リファレンス実装
-`@xl3-lang/xl3` 1.0.0-rc.1 · 安定化期間の後に正式版 1.0 を予定
+`@xl3-lang/xl3` 1.0.0-rc.3 · 安定化期間の後に正式版 1.0 を予定
 
 **xl3** は、普通の `.xlsx` ワークブックを決定論的で宣言的な変換テンプレート
 に変えるためのオープンな標準です。レイアウト・スタイル・結合セル・ルールは
@@ -62,7 +62,7 @@
 Excel がレイアウトと業務ルールを持つ形にします。
 
 この役割分担こそが、[`docs/llm-template-authoring.md`](./docs/llm-template-authoring.md)、
-173 件の conformance fixture コーパス、そして意図的に小さく保たれた
+181 件の conformance fixture コーパス、そして意図的に小さく保たれた
 XTL の表面が想定している対象です。
 
 ## 簡単な例
@@ -124,7 +124,7 @@ Excel に残し、ワークブックを実行可能にします。アプリケ�
   AI も下書きしやすくなります。並べて見たい場合は
   [Cookbook 16](./docs/guides/16-xtl-vs-excel-formula.md) を参照して
   ください。
-- **Conformance コーパス。** 173 件の fixture、すべて green、80 件の
+- **Conformance コーパス。** 181 件の fixture、すべて green、81 件の
   ADR を網羅。変換契約を実行可能な形で検証するテストベッドです。
 - **実装は 1 つ、仕様は 1 つ。** [`spec/`](./spec) ディレクトリは XTL を
   この TypeScript リファレンス実装から独立に定義しています。他ランタイム
@@ -235,7 +235,7 @@ const outputs = await convert(templateBuffer, dataBuffer);
 バンドラを使わないプロジェクト向けに、自己完結型の IIFE バンドルを提供しています。読み込むと `window.xl3` として利用できます。
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@xl3-lang/xl3@1.0.0-rc.1/dist/xl3.bundle.iife.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xl3-lang/xl3@1.0.0-rc.3/dist/xl3.bundle.iife.min.js"></script>
 <script>
   const tpl = await fetch('./template.xlsx').then((r) => r.arrayBuffer());
   const data = await fetch('./data.xlsx').then((r) => r.arrayBuffer());

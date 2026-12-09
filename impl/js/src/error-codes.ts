@@ -3,7 +3,7 @@
 // remains the conformance-corpus contract.
 
 export type XtlErrorCode =
-  // Opt-in formula adjustment (ADR-0080)
+  // Opt-in formula adjustment (ADR-0081)
   | 'xl3/formula/invalid-mode'
   | 'xl3/formula/unsupported-reference'
   | 'xl3/formula/unsupported-layout'

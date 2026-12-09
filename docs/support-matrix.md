@@ -30,7 +30,7 @@ so — that is different from "nobody checked."
 | Cell comments (notes) | **Preserved** | A comment on a `{{ [Column] }}` cell survives onto the rendered cell. |
 | Sheet protection, per-cell lock/hidden flags | **Preserved** | Engine-written cells inherit the template cell's lock state rather than a synthesized default. |
 | Workbook properties — theme, document properties | **Preserved** | Fixture `120-workbook-properties-preserved`. |
-| Native Excel formulas in static cells | **Preserved** | A formula xl3 didn't generate is carried through untouched (ADR-0046). Use this for anything Excel can compute at open time — see [Cookbook 16](./guides/16-xtl-vs-excel-formula.md). |
+| Native Excel formulas in static cells | **Preserved** | Formula text and caches are preserved by default (ADR-0046). Opt-in `formula_mode=adjust` translates supported references and clears caches under ADR-0081; see [Cookbook 16](./guides/16-xtl-vs-excel-formula.md). |
 
 ## Rules with ranges
 

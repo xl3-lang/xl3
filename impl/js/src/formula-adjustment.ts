@@ -2,7 +2,7 @@ import type ExcelJS from 'exceljs';
 import { xtlError } from './error-codes.js';
 import type { SheetTemplate } from './types.js';
 
-// ADR-0080: a deliberately bounded A1 reference translator. Strings and
+// ADR-0081: a deliberately bounded A1 reference translator. Strings and
 // function names are tokens, never candidates for regex substitution.
 interface Ref {
   col: string;
@@ -14,12 +14,22 @@ type Token = string | { first: Ref; last?: Ref; readsValue?: boolean };
 interface FormulaCell {
   row: number;
   col: number;
-  address: string;
+  location: string;
   tokens: Token[];
 }
 
 function colNumber(col: string): number {
   return [...col.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+}
+
+function colLetters(col: number): string {
+  let letters = '';
+  while (col > 0) {
+    col--;
+    letters = String.fromCharCode(65 + (col % 26)) + letters;
+    col = Math.floor(col / 26);
+  }
+  return letters;
 }
 
 function readRef(text: string): Ref | undefined {
@@ -37,7 +47,7 @@ function formatRef(ref: Ref): string {
 function unsupported(location: string, detail: string): never {
   throw xtlError(
     'xl3/formula/unsupported-reference',
-    `${location}: ${detail} (formula_mode=adjust)`,
+    `${detail} (formula_mode=adjust) ${location}`,
   );
 }
 
@@ -149,6 +159,60 @@ function tokenize(formula: string, location: string): Token[] {
   return tokens;
 }
 
+/** Resolve shared references in template coordinates without ExcelJS's regex translator. */
+function formulaTokens(cell: ExcelJS.Cell, location: string): Token[] {
+  const value = cell.value;
+  if (!value || typeof value !== 'object') {
+    unsupported(location, 'Shared formula owner could not be resolved');
+  }
+  if ('formula' in value && typeof value.formula === 'string' && value.formula) {
+    return tokenize(value.formula, location);
+  }
+  const ownerRef = 'sharedFormula' in value ? readRef(value.sharedFormula) : undefined;
+  const owner =
+    ownerRef?.row === undefined
+      ? undefined
+      : cell.worksheet.findCell(ownerRef.row, colNumber(ownerRef.col));
+  const ownerValue = owner?.value;
+  if (
+    !owner ||
+    !ownerValue ||
+    typeof ownerValue !== 'object' ||
+    !('formula' in ownerValue) ||
+    typeof ownerValue.formula !== 'string' ||
+    !ownerValue.formula
+  ) {
+    unsupported(location, 'Shared formula owner could not be resolved');
+  }
+  if ('shareType' in ownerValue && ownerValue.shareType === 'array') {
+    unsupported(location, 'Array formulas are not supported');
+  }
+
+  const rowDelta = Number(cell.row) - Number(owner.row);
+  const colDelta = Number(cell.col) - Number(owner.col);
+  const shift = (ref: Ref): Ref => {
+    const col = colNumber(ref.col) + (ref.fixedCol ? 0 : colDelta);
+    const row = ref.row === undefined ? undefined : ref.row + (ref.fixedRow ? 0 : rowDelta);
+    if (col < 1 || col > 16384 || (row !== undefined && (row < 1 || row > 1048576))) {
+      throw xtlError(
+        'xl3/formula/invalid-reference',
+        `Shared formula reference is outside Excel row or column limits ${location}`,
+      );
+    }
+    let letters = ref.col;
+    if (!ref.fixedCol && colDelta !== 0) {
+      letters = colLetters(col);
+      if (ref.col === ref.col.toLowerCase()) letters = letters.toLowerCase();
+    }
+    return { ...ref, col: letters, row };
+  };
+  return tokenize(ownerValue.formula, location).map((token) =>
+    typeof token === 'string'
+      ? token
+      : { ...token, first: shift(token.first), last: token.last ? shift(token.last) : undefined },
+  );
+}
+
 /** Snapshot formulas before any directive removal or row insertion. */
 export class FormulaAdjustment {
   private readonly cells: FormulaCell[] = [];
@@ -170,15 +234,13 @@ export class FormulaAdjustment {
           !('formula' in value || 'sharedFormula' in value)
         )
           return;
-        const location = `${sheet.name}!${cell.address}`;
+        const location = `(at sheet "${sheet.name}" cell ${cell.address})`;
         if ('shareType' in value && value.shareType === 'array') {
           unsupported(location, 'Array formulas are not supported');
         }
-        // ExcelJS resolves a shared slave's effective relative references.
-        // Resolve before the source owner can be moved or overwritten.
-        const formula = cell.formula;
-        if (!formula) unsupported(location, 'Shared formula owner could not be resolved');
-        this.cells.push({ row: r, col: c, address: location, tokens: tokenize(formula, location) });
+        // Snapshot before directive deletion or expansion can move the owner.
+        // cell.formula uses ExcelJS's regex substitution, including inside strings.
+        this.cells.push({ row: r, col: c, location, tokens: formulaTokens(cell, location) });
       });
     });
     if (
@@ -193,7 +255,7 @@ export class FormulaAdjustment {
     ) {
       throw xtlError(
         'xl3/formula/unsupported-layout',
-        `${sheet.name}: formula_mode=adjust requires at most one vertical block without @group or @subtotal`,
+        `formula_mode=adjust requires at most one vertical block without @group or @subtotal ${this.cells[0]!.location}`,
       );
     }
   }
@@ -202,20 +264,18 @@ export class FormulaAdjustment {
     if (this.removed.has(row)) {
       throw xtlError(
         'xl3/formula/invalid-reference',
-        `${location}: reference points to removed directive row ${row}`,
+        `Reference points to removed directive row ${row} ${location}`,
       );
     }
     return row - [...this.removed].filter((r) => r < row).length;
   }
 
-  get hasFormulas(): boolean {
-    return this.cells.length > 0;
-  }
-
   apply(sheet: ExcelJS.Worksheet, recordCount: number): void {
     const block = this.template.blocks[0];
     const height = block ? block.endRow - block.startRow + 1 : 0;
-    const delta = height * Math.max(0, recordCount - 1);
+    // Zero records delete the template rectangle; surviving footer references
+    // move up by its height, while formulas inside the block emit no copies.
+    const delta = height * (recordCount - 1);
     const insideCol = (col: number) =>
       !!block && col >= block.templateColStart && col <= block.templateColEnd;
     const inside = (row: number, col: number) =>
@@ -227,17 +287,17 @@ export class FormulaAdjustment {
       for (let i = 0; i < count; i++) {
         const copyDelta = i * height;
         const outputRow =
-          this.removeDirectives(cell.row, cell.address) +
+          this.removeDirectives(cell.row, cell.location) +
           (repeated ? copyDelta : insideCol(cell.col) && cell.row > block!.endRow ? delta : 0);
         const shift = (ref: Ref, extendEnd = false): Ref => {
           if (ref.row === undefined) return ref;
-          let row = this.removeDirectives(ref.row, cell.address);
+          let row = this.removeDirectives(ref.row, cell.location);
           if (insideCol(colNumber(ref.col)) && (ref.row > block!.endRow || extendEnd)) row += delta;
           if (repeated && !ref.fixedRow) row += copyDelta;
           if (row < 1 || row > 1048576) {
             throw xtlError(
               'xl3/formula/invalid-reference',
-              `${cell.address}: adjusted reference is outside Excel row limits`,
+              `Adjusted reference is outside Excel row limits ${cell.location}`,
             );
           }
           return { ...ref, row };
@@ -246,6 +306,19 @@ export class FormulaAdjustment {
           .map((token) => {
             if (typeof token === 'string') return token;
             const { first, last } = token;
+            // Check endpoints before range-shape checks: an endpoint in the
+            // deleted rectangle has no output cell, even for ROW()/COLUMN().
+            if (
+              recordCount === 0 &&
+              [first, last].some(
+                (ref) => ref?.row !== undefined && inside(ref.row, colNumber(ref.col)),
+              )
+            ) {
+              throw xtlError(
+                'xl3/formula/invalid-reference',
+                `Reference points to a block cell deleted by zero records ${cell.location}`,
+              );
+            }
             let extendEnd = false;
             if (block && last && first.row !== undefined && last.row !== undefined) {
               const overlapsRows = first.row <= block.endRow && last.row >= block.startRow;
@@ -258,14 +331,14 @@ export class FormulaAdjustment {
                 (!insideCol(colNumber(first.col)) || !insideCol(colNumber(last.col)))
               ) {
                 unsupported(
-                  cell.address,
+                  cell.location,
                   'Range crosses the moving block and stationary side columns',
                 );
               }
               if (overlapsRows && overlapsCols) {
                 if (!repeated && (first.row > block.startRow || last.row < block.endRow)) {
                   unsupported(
-                    cell.address,
+                    cell.location,
                     'Static range covers only part of the repeated template rows',
                   );
                 }
@@ -282,7 +355,7 @@ export class FormulaAdjustment {
             ) {
               throw xtlError(
                 'xl3/formula/invalid-reference',
-                `${cell.address}: adjusted formula directly references its own output cell`,
+                `Adjusted formula directly references its own output cell ${cell.location}`,
               );
             }
             return `${formatRef(start)}${last ? `:${formatRef(end)}` : ''}`;

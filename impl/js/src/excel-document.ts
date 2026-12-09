@@ -1,8 +1,14 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { xtlError } from './error-codes.js';
-import { extendSqref, replicatedRowsFor } from './range-extension.js';
-import type { XtlWarning } from './types.js';
+import {
+  extendSqref,
+  hasRelativeRowReference,
+  removeRowsFromSqref,
+  replicatedRowsFor,
+  rowAfterRemoval,
+} from './range-extension.js';
+import type { DataBlock, XtlWarning } from './types.js';
 
 /**
  * Fixed timestamp written into every output zip entry.
@@ -356,6 +362,19 @@ export function sanitizeSheetName(name: string): string {
 }
 
 function copyWorksheet(src: ExcelJS.Worksheet, dst: ExcelJS.Worksheet) {
+  // ExcelJS does not expose these collections in its worksheet typings.
+  // Each output needs independent rules because range expansion mutates them.
+  type PreservationMetadata = {
+    conditionalFormattings: ExcelJS.ConditionalFormattingOptions[];
+    dataValidations: { model: Record<string, ExcelJS.DataValidation> };
+    sheetProtection: Record<string, unknown> | null;
+  };
+  const source = src as unknown as PreservationMetadata;
+  const target = dst as unknown as PreservationMetadata;
+  target.conditionalFormattings = cloneMetadata(source.conditionalFormattings);
+  target.dataValidations.model = cloneMetadata(source.dataValidations.model);
+  target.sheetProtection = cloneMetadata(source.sheetProtection);
+
   src.columns.forEach((col, i) => {
     if (col.width) {
       const dstCol = dst.getColumn(i + 1);
@@ -377,6 +396,7 @@ function copyWorksheet(src: ExcelJS.Worksheet, dst: ExcelJS.Worksheet) {
       const dstCell = dstRow.getCell(colNumber);
       dstCell.value = srcCell.value;
       if (srcCell.style) dstCell.style = { ...srcCell.style };
+      if (srcCell.note !== undefined) dstCell.note = cloneMetadata(srcCell.note);
     });
 
     dstRow.commit();
@@ -394,6 +414,173 @@ function copyWorksheet(src: ExcelJS.Worksheet, dst: ExcelJS.Worksheet) {
     if (Number.isNaN(imageId)) continue;
     dst.addImage(imageId, img.range);
   }
+}
+
+function cloneMetadata<T>(value: T): T {
+  if (value instanceof Date) return new Date(value.getTime()) as T;
+  if (Array.isArray(value)) return value.map(cloneMetadata) as T;
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, cloneMetadata(entry)]),
+    ) as T;
+  }
+  return value;
+}
+
+type DetachedMerge = MergeRect & { slaveStyles: Map<string, Partial<ExcelJS.Style>> };
+
+function snapshotMergeStyles(sheet: ExcelJS.Worksheet, merge: MergeRect): DetachedMerge {
+  const slaveStyles = new Map<string, Partial<ExcelJS.Style>>();
+  for (let row = merge.top; row <= merge.bottom; row++) {
+    for (let col = merge.left; col <= merge.right; col++) {
+      if (row === merge.top && col === merge.left) continue;
+      slaveStyles.set(
+        `${row - merge.top},${col - merge.left}`,
+        cloneMetadata(sheet.getCell(row, col).style),
+      );
+    }
+  }
+  return { ...merge, slaveStyles };
+}
+
+function sameStyle(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && sameStyle(left[key], right[key]))
+  );
+}
+
+/** Remove a vertical block without moving any cells in neighboring columns. */
+export function deleteBlockRows(
+  sheet: ExcelJS.Worksheet,
+  block: Pick<DataBlock, 'startRow' | 'endRow' | 'templateColStart' | 'templateColEnd'>,
+): void {
+  const { startRow, endRow, templateColStart, templateColEnd } = block;
+  const count = endRow - startRow + 1;
+  const inside = (col: number) => col >= templateColStart && col <= templateColEnd;
+  const outsideMerge = (cell: ExcelJS.Cell) => cell.isMerged && !inside(Number(cell.master.col));
+  const movedMerges: DetachedMerge[] = [];
+  // A merge owned by the block can extend into neighboring columns.
+  // Refuse a move that would overwrite those cells or intersect their
+  // merges instead of silently discarding data in ExcelJS.mergeCells.
+  for (const ref of sheet.model.merges ?? []) {
+    const merge = decodeMerge(ref as string);
+    if (!merge || !inside(merge.left) || merge.top <= endRow) continue;
+    for (let r = merge.top - count; r <= merge.bottom - count; r++) {
+      for (let c = templateColEnd + 1; c <= merge.right; c++) {
+        const target = sheet.getCell(r, c);
+        const master = target.master;
+        if (target.isMerged && inside(Number(master.col)) && Number(master.row) >= startRow) {
+          continue; // This merge will itself be removed or shifted.
+        }
+        if (target.value !== null || target.isMerged) {
+          throw xtlError(
+            'xl3/block/overlap',
+            `Moving merged range ${sheet.name}!${ref} would overwrite outside cell ${target.address}`,
+          );
+        }
+      }
+    }
+  }
+  // Unmerge only ranges owned by the deleted block's columns. Neighboring
+  // merges retain their coordinates, even when they share the deleted rows.
+  for (const ref of [...(sheet.model.merges ?? [])]) {
+    const merge = decodeMerge(ref as string);
+    if (!merge || !inside(merge.left) || merge.top < startRow) continue;
+    sheet.unMergeCells(merge.top, merge.left, merge.bottom, merge.right);
+    if (merge.top > endRow) movedMerges.push(snapshotMergeStyles(sheet, merge));
+  }
+  const movedCells: {
+    row: number;
+    col: number;
+    value: ExcelJS.CellValue;
+    style: Partial<ExcelJS.Style>;
+  }[] = [];
+  sheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
+    if (rowNumber < startRow) return;
+    row.eachCell({ includeEmpty: true }, (cell, col) => {
+      // A slave can be inside the block while its master is outside it.
+      // Writing the slave would mutate that neighboring master as well.
+      if (!inside(col) || outsideMerge(cell)) return;
+      if (rowNumber > endRow) {
+        movedCells.push({ row: rowNumber - count, col, value: cell.value, style: cell.style });
+      }
+      cell.value = null;
+      cell.style = {};
+    });
+  });
+  // Clear first and restore second; interleaving the two can erase a
+  // previously restored cell when the source and target ranges overlap.
+  for (const snap of movedCells) {
+    const cell = sheet.getRow(snap.row).getCell(snap.col);
+    if (outsideMerge(cell)) {
+      if (snap.value !== null || Object.keys(snap.style).length > 0) {
+        throw xtlError(
+          'xl3/block/overlap',
+          `Moving a block cell to ${sheet.name}!${cell.address} would overwrite an outside merge`,
+        );
+      }
+      continue;
+    }
+    cell.value = snap.value;
+    cell.style = snap.style;
+  }
+  for (const merge of movedMerges) {
+    mergeWithoutOverwriting(sheet, {
+      ...merge,
+      top: merge.top - count,
+      bottom: merge.bottom - count,
+    });
+  }
+}
+
+/** Keep outside-owned merges at their authored coordinates while a block resizes. */
+export function detachOutsideMerges(
+  sheet: ExcelJS.Worksheet,
+  startRow: number,
+  colStart: number,
+  colEnd: number,
+): () => void {
+  const preserved: DetachedMerge[] = [];
+  for (const ref of [...(sheet.model.merges ?? [])]) {
+    const merge = decodeMerge(ref as string);
+    if (!merge || merge.bottom < startRow) continue;
+    if (merge.left >= colStart && merge.left <= colEnd) continue;
+    sheet.unMergeCells(merge.top, merge.left, merge.bottom, merge.right);
+    // Capture after unmerging: slaves now carry their inherited row/column
+    // styles. Only subsequent changes should prevent restoring this merge.
+    preserved.push(snapshotMergeStyles(sheet, merge));
+  }
+  return () => {
+    for (const merge of preserved) {
+      mergeWithoutOverwriting(sheet, merge);
+    }
+  };
+}
+
+/** Restoring a merge must not discard data rendered or moved into its range. */
+function mergeWithoutOverwriting(sheet: ExcelJS.Worksheet, merge: DetachedMerge): void {
+  for (let row = merge.top; row <= merge.bottom; row++) {
+    for (let col = merge.left; col <= merge.right; col++) {
+      const cell = sheet.getCell(row, col);
+      const isMaster = row === merge.top && col === merge.left;
+      const unchangedStyle =
+        isMaster ||
+        sameStyle(cell.style, merge.slaveStyles.get(`${row - merge.top},${col - merge.left}`));
+      if (cell.isMerged || (!isMaster && cell.value !== null) || !unchangedStyle) {
+        throw xtlError(
+          'xl3/block/overlap',
+          `Restoring a merged range would overwrite ${sheet.name}!${cell.address}`,
+        );
+      }
+    }
+  }
+  sheet.mergeCells(merge.top, merge.left, merge.bottom, merge.right);
 }
 
 /**
@@ -442,15 +629,42 @@ function copyWorksheet(src: ExcelJS.Worksheet, dst: ExcelJS.Worksheet) {
  * no-op and only a Stage 2 fixture diff would notice.
  */
 interface RangeCollections {
-  conditionalFormattings?: { ref?: string }[];
+  conditionalFormattings?: { ref?: string; rules?: { formulae?: unknown[] }[] }[];
   dataValidations?: { model?: Record<string, unknown> };
 }
 
+/** True when any of a rule's formulas is anchored to its range by a relative row. */
+function isRowAnchored(formulae: unknown): boolean {
+  return (
+    Array.isArray(formulae) &&
+    formulae.some((f) => typeof f === 'string' && hasRelativeRowReference(f))
+  );
+}
+
+/** True when every cell of one sub-range (`B2`, `$B$2:$C$4`) is in `cols`. */
+function insideColumns(subRange: string, cols: { start: number; end: number }): boolean {
+  return subRange.split(':').every((endpoint) => {
+    const cell = decodeCell(endpoint.replace(/\$/g, '').toUpperCase());
+    return cell !== null && cell.col >= cols.start && cell.col <= cols.end;
+  });
+}
+
+/**
+ * `blockCols` is the block's column span, given only on a sheet with
+ * several blocks. Blocks side by side share their template rows, so the
+ * row rule alone is true of each of them for every range on those rows,
+ * and each block would extend the other's ranges by its own growth. There
+ * a range belongs to the block whose columns hold all of it (ADR-0066,
+ * ADR-0068); one that spans blocks, or sits beside them, is in no block
+ * and stays as authored, like a partial row overlap (rule 1.2). On a
+ * sheet with one block the rule is ADR-0040's as written: rows only.
+ */
 export function extendRangesForExpansion(
   sheet: ExcelJS.Worksheet,
   blockStartRow: number,
   blockEndRow: number,
   delta: number,
+  blockCols?: { start: number; end: number },
 ): void {
   if (delta <= 0) return;
   const collections = sheet as unknown as RangeCollections;
@@ -460,8 +674,16 @@ export function extendRangesForExpansion(
   if (Array.isArray(cfs)) {
     for (const cf of cfs) {
       if (!cf || typeof cf.ref !== 'string') continue;
-      const { ref, changed } = extendSqref(cf.ref, blockStartRow, blockEndRow, delta);
-      if (changed) cf.ref = ref;
+      // Sub-ranges are independent (rule 4), so each is tested on its own.
+      const subRanges = blockCols ? cf.ref.trim().split(/\s+/) : [cf.ref];
+      let anyChanged = false;
+      const parts = subRanges.map((sub) => {
+        if (blockCols && !insideColumns(sub, blockCols)) return sub;
+        const { ref, changed } = extendSqref(sub, blockStartRow, blockEndRow, delta);
+        anyChanged ||= changed;
+        return ref;
+      });
+      if (anyChanged) cf.ref = parts.join(' ');
     }
   }
 
@@ -474,6 +696,7 @@ export function extendRangesForExpansion(
       if (!m) continue; // range-keyed or unparseable — leave it alone
       const col = m[1]!.toUpperCase();
       const row = Number(m[2]);
+      if (blockCols && !insideColumns(`${col}${row}`, blockCols)) continue;
       for (const target of replicatedRowsFor(row, blockStartRow, blockEndRow, delta)) {
         const key = `${col}${target}`;
         // Never overwrite a validation the template already put there.
@@ -482,5 +705,65 @@ export function extendRangesForExpansion(
         }
       }
     }
+  }
+}
+
+/**
+ * Directive rows are deleted from the sheet before any block renders. The
+ * splice moves cells but not CF / DV coordinates, so without this the
+ * ranges stay below the cells they were written for and the ADR-0040
+ * sweep, which compares them with the block's rows, no longer finds them
+ * inside the block (#124).
+ *
+ * A rule whose formula names a relative row is left where it is. Its
+ * formula is anchored to the range's first cell and is never rewritten
+ * (ADR-0046), so moving the range alone would make each cell test the row
+ * below it. Leaving it keeps the rule exactly as it behaved before.
+ */
+export function removeRowsFromRanges(sheet: ExcelJS.Worksheet, removedRows: number[]): void {
+  if (removedRows.length === 0) return;
+  const collections = sheet as unknown as RangeCollections;
+
+  const cfs = collections.conditionalFormattings;
+  if (Array.isArray(cfs)) {
+    for (let i = cfs.length - 1; i >= 0; i--) {
+      const cf = cfs[i];
+      if (!cf || typeof cf.ref !== 'string') continue;
+      if (cf.rules?.some((rule) => isRowAnchored(rule?.formulae))) continue;
+      const ref = removeRowsFromSqref(cf.ref, removedRows);
+      if (ref === '') cfs.splice(i, 1);
+      else cf.ref = ref;
+    }
+  }
+
+  const dvModel = collections.dataValidations?.model;
+  if (dvModel) {
+    const moved: Record<string, unknown> = {};
+    const toMove: [string, number, unknown][] = [];
+    for (const [address, validation] of Object.entries(dvModel)) {
+      const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(address);
+      const anchored = isRowAnchored((validation as { formulae?: unknown } | null)?.formulae);
+      if (!m || anchored) {
+        moved[address] = validation; // stays: range-keyed, unparseable, or row-anchored
+        continue;
+      }
+      toMove.push([m[1]!.toUpperCase(), Number(m[2]), validation]);
+    }
+    // Top to bottom, so that an address kept below is seen by the
+    // validation under it.
+    toMove.sort((a, b) => a[1] - b[1]);
+    for (const [col, templateRow, validation] of toMove) {
+      const row = rowAfterRemoval(templateRow, removedRows);
+      if (row === null) continue; // it sat on a removed row
+      // A cell holds one validation, and one that stayed in place keeps
+      // its cell. The validation that would move there keeps its template
+      // address instead of being dropped; nothing moved onto that address,
+      // because everything above it went to a row above it.
+      const taken = moved[`${col}${row}`] !== undefined;
+      moved[`${col}${taken ? templateRow : row}`] = validation;
+    }
+    // Swap the contents in place: ExcelJS holds this object.
+    for (const key of Object.keys(dvModel)) delete dvModel[key];
+    Object.assign(dvModel, moved);
   }
 }
