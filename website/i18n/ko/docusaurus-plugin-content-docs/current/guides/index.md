@@ -8,6 +8,8 @@ pagination_label: '개요'
 
 자주 쓰는 리포트 워크플로를 바로 복붙해 쓸 수 있도록 모아 둔 짧은 레시피 모음입니다. 각 레시피는 시나리오, 템플릿 셀, 기대 결과로 구성된 짧은 마크다운 페이지입니다.
 
+애플리케이션에 JSON 데이터가 있다면 [Node.js에서 기존 Excel 양식에 채우기](/ko/guides/nodejs-json-excel-template)부터 시작하세요. 템플릿·데이터·실행 코드·완성된 파일을 함께 내려받을 수 있습니다.
+
 이 가이드들은 기존에 있는 두 자료를 보완합니다:
 
 - **[`examples/`](https://github.com/xl3-lang/xl3/tree/main/examples/)**에는 네 개의 실행 가능한 템플릿이 있고, 조합된 형태를 end-to-end로 보여줍니다. 하나 복사해서 출발점으로 쓰세요. 한국어 예시는 `04-cafe-weekly-report`를 참고하세요.
@@ -37,6 +39,7 @@ pagination_label: '개요'
 | 16 | [XTL 함수 vs Excel 수식](/guides/xtl-vs-excel-formula) | `{{ ... }}`와 `=...` 셀 수식을 어떻게 나눠 쓸지. ADR-0043의 render-time / open-time 경계. |
 | 17 | [템플릿 작성용 표시값](/guides/template-authoring-display) | 템플릿 편집 중 Excel에서 보이는 모습 (에러, 플레이스홀더), 그게 의도된 이유, 대시보드용 `IFERROR` wrap 관행. |
 | 18 | [`@group`과 `@subtotal`](/guides/group-and-subtotal) | 하나의 데이터 블록 안에 그룹별 소계 행을 끼워 넣기 (ADR-0038) — 단일 레벨, 중첩, 가장 바깥 @subtotal로 만드는 총계. |
+| 20 | [Node.js에서 JSON으로 Excel 양식 채우기](/ko/guides/nodejs-json-excel-template) | 예제 다운로드와 실행, 객체 배열의 컬럼 매핑, 원본 엑셀 파일 없이 보고서 생성. |
 
 ## 레시피를 읽는 법
 

@@ -4,6 +4,10 @@ Focused, copy-paste recipes for common reporting workflows. Each recipe is
 a short markdown page with a scenario, the template cells, and the
 expected output.
 
+Already have JSON data in your application? Start with
+[Fill an Excel template with JSON in Node.js](./20-nodejs-json-excel-template.md).
+Download the template, data, runnable code, and finished workbook together.
+
 These guides complement two existing surfaces:
 
 - **[`examples/`](../../examples/)** holds three runnable templates
@@ -40,6 +44,7 @@ shape but forget the syntax.
 | 17 | [Template-authoring display](./17-template-authoring-display.md) | What you see in Excel while editing the template (errors, placeholders), why it's expected, and the `IFERROR`-wrap convention for dashboards. |
 | 18 | [`@group` and `@subtotal`](./18-group-and-subtotal.md) | Interleaved per-group subtotal rows in a single data block (ADR-0038) — single-level, nested, grand-total-via-outermost. |
 | 19 | [JXLS to xl3](./19-jxls-to-xl3.md) | The JavaScript alternative to JXLS: `jx:each`/`jx:if`/`groupBy`/`jx:multisheet` mapped to XTL, what was rejected and why, migration checklist. |
+| 20 | [Fill an Excel template with JSON in Node.js](./20-nodejs-json-excel-template.md) | Download and run a complete example, map application objects to source columns, and generate an `.xlsx` without creating a source workbook. |
 
 ## How to read a recipe
 

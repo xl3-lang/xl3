@@ -79,6 +79,7 @@
   "overrides": {
     "brace-expansion@1.x": "1.1.21",
     "brace-expansion@2.x": "2.1.7",
-    "tmp@0.2.x": "0.2.7"
+    "tmp@0.2.x": "0.2.7",
+    "unzipper": "0.12.5"
   }
 }
