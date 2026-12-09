@@ -1,8 +1,8 @@
 # ADR 0072 — numFmt coercion failure degrades to a warned text fallback (amends ADR-0003)
 
-- **Status:** accepted (implementation prepared for the post-1.0 release)
+- **Status:** accepted (for XTL 2.0; implementation prepared)
 - **Date:** 2026-06-28
-- **Spec target:** **POST-1.0**, per ROADMAP #56. Amends ADR-0003: relaxes a fatal error to a warned text fallback. Removing `xl3/cell/numfmt-coercion` is a breaking catalog change. This implementation must be released on a version line that permits that removal; merging it into the current 1.0 RC line resets the G3/G24 stability gates. Preparing the change locally does not change the published release or its calendar.
+- **Spec target:** **XTL 2.0**, implemented in **xl3 2.0**. Amends ADR-0003: changes a fatal error to a warned text fallback and removes `xl3/cell/numfmt-coercion`. This is a breaking behavior and catalog change, excluded from the 1.0 RC and 1.x release lines. Preparing it separately leaves the current G3/G24 baseline unchanged.
 - **Affects:** evaluation.md ("Cell Evaluation / Single-Expression Cells"); language.md (numFmt coercion paragraph, L253); ADR-0003 (failure-mode clause); impl (`renderer.ts` `renderCellValue` / `coerceDateValue` / `coerceNumberValue`); `types.ts` (`XtlWarningCode`); error-codes catalog; conformance fixtures 021/022
 - **Amends:** ADR-0003
 - **Issue:** #56
@@ -12,7 +12,7 @@
 ADR-0003 promoted single-expression-cell numFmt coercion from `MAY` to
 `MUST` and added the clause **"Failing to coerce is an error,"** with the
 explicit rationale that **"silent string-pass-through is no longer
-conformant."** The reference impl honors this in `renderer.ts`:
+conformant."** The 1.0 reference impl honors this in `renderer.ts`:
 `coerceDateValue` / `coerceNumberValue` `throw xl3/cell/numfmt-coercion`
 when a string value will not parse under a date/number format.
 
@@ -128,6 +128,29 @@ longer conformant" is upheld — the fallback is **warned**, never silent.
   strings retain their original whitespace and cell format. Preview
   does not render cells, so it does not emit these warnings.
 
+### Release compatibility
+
+The earlier `post-1.0` milestone was a scheduling label. It does not make
+this change additive: a host that previously received a rejected
+conversion now receives output. Retaining the old error code in the type
+union would preserve the identifier but not that failure contract.
+RELEASING.md assigns changes to existing spec semantics to a major
+release, so this implementation targets xl3 2.0 / XTL 2.0.
+
+The 1.0 RC and 1.x release lines retain the fatal-error behavior, the
+`xl3/cell/numfmt-coercion` code, and the error expectations of fixtures
+021/022. The warning-based fixtures in this implementation belong to the
+2.0 corpus; they must not replace the 1.0 baseline. This implementation
+must stay separate from the current release line. Landing it in the 1.0
+RC would reset G3/G24; this plan does not revise those gates or dates.
+
+Before the 2.0 removal, STABILITY.md's existing deprecation policy requires
+the feature to be marked deprecated for at least one minor version and
+its fixtures to gain a `deprecated` tag. The breaking spec release also
+requires public discussion and a migration guide. Accepting this ADR and
+preparing its implementation do not assert that those release prerequisites
+are complete.
+
 ## Consequences
 
 - The implementation here covers the JavaScript reference backend. The
@@ -143,21 +166,13 @@ longer conformant" is upheld — the fallback is **warned**, never silent.
   The collected warnings merge into `OutputFile.warnings` alongside the
   existing filename warnings.
 - **New warning code** `xl3w/cell/numfmt-coercion` added to
-  `XtlWarningCode` (`types.ts`) and the error/warning catalog. `@stable`
-  warning list is **additive** (G3 non-reset preserved).
+  `XtlWarningCode` (`types.ts`) and the error/warning catalog. Adding this
+  identifier alone is additive; the behavior and catalog changes shipped
+  with it are breaking, as described above.
 - **Existing error code** `xl3/cell/numfmt-coercion` is **removed** from
-  the `XtlErrorCode` catalog — once the failure path warns instead of
-  throwing, the code is no longer emitted anywhere and carrying dead
-  surface into 1.0 is undesirable.
-  - **Timing gate (G24):** removal is a breaking error-code change. The
-    catalog is **append-only** pre-1.0 (`error-codes.test.ts` fails CI on
-    removal *by design*) and the G24 quarter clock restarts on any
-    breaking spec/API/error-code change (ROADMAP: 1.0 earliest
-    ≈ 2026-09-21 absent such a change). This matches ROADMAP already
-    classifying #54/#56/#57 as **POST-1.0 additive** — so the removal
-    (and this ADR's whole implementation) lands **after the 1.0 freeze**,
-    not during the G24 window. The original `proposed` ADR was doc-only;
-    accepting and implementing it does not waive this release constraint.
+  the 2.0 `XtlErrorCode` catalog once the failure path warns instead of
+  throwing. It remains part of the 1.0 / 1.x contract until the removal
+  prerequisites above have been met.
 - **Conformance fixtures** `021-numfmt-number-coercion-error` and
   `022-numfmt-date-coercion-error` convert from `expected_error_code`
   to `expected_warnings` + a rendered output pinning the text fallback.

@@ -129,6 +129,46 @@ describe('numFmt warned fallback (ADR-0072 / #56)', () => {
     ]);
   });
 
+  it('preserves native values beside merged fallback cells in a horizontal repeat', async () => {
+    const template = new ExcelJS.Workbook();
+    const sheet = template.addWorksheet('Report');
+    sheet.getCell('A1').value = '{{ @repeat right 5 }}';
+    sheet.mergeCells('A2:B2');
+    sheet.getCell('A2').value = '{{ [Date] }}';
+    sheet.getCell('A2').numFmt = 'yyyy-mm-dd';
+    sheet.getCell('C2').value = 42;
+    sheet.getCell('D2').value = false;
+    sheet.getCell('E2').value = { formula: '1+1', result: 2 };
+
+    const [file] = await convertJson(
+      await template.xlsx.writeBuffer(),
+      source(['Date'], [['-'], ['2026-11-13'], ['unknown']]),
+    );
+    const output = (await load(file!)).getWorksheet('Report')!;
+    expect(output.getCell('A1').value).toBe('-');
+    expect(output.getCell('F1').value).toEqual(new Date('2026-11-13T00:00:00Z'));
+    expect(output.getCell('K1').value).toBe('unknown');
+    expect(output.model.merges).toContain('A1:B1');
+    for (const address of ['A1', 'F1', 'K1']) {
+      expect(output.getCell(address).numFmt).toBe('yyyy-mm-dd');
+    }
+    for (const address of ['C1', 'H1', 'M1']) expect(output.getCell(address).value).toBe(42);
+    for (const address of ['D1', 'I1', 'N1']) expect(output.getCell(address).value).toBe(false);
+    for (const address of ['E1', 'J1', 'O1']) {
+      expect(output.getCell(address).value).toEqual({ formula: '1+1', result: 2 });
+    }
+    expect(file!.warnings?.map(({ code, location }) => ({ code, location }))).toEqual([
+      {
+        code: 'xl3w/cell/numfmt-coercion',
+        location: 'sheet "Report" cell A1 column "Date"',
+      },
+      {
+        code: 'xl3w/cell/numfmt-coercion',
+        location: 'sheet "Report" cell K1 column "Date"',
+      },
+    ]);
+  });
+
   it('warns for grouped data and subtotal cells without interrupting group emission', async () => {
     const template = new ExcelJS.Workbook();
     const sheet = template.addWorksheet('Report');

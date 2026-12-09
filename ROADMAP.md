@@ -318,10 +318,13 @@ All four pre-1.0 freeze gates ticked: **G3** (2026-06-23 — last
 catalog change 2026-05-24 + 30 days), **G6** (2026-06-17), **G7**
 (2026-06-21, PR #59), **G23** (2026-06-16 — 21-day soak, 0 critical).
 RC-soak fixes #49–52 folded in; #54/#56/#57 deferred to the
-`post-1.0` milestone (POST-1.0 additive — the milestone was titled
+`post-1.0` milestone (the milestone was titled
 "0.10.0" at this cut; renamed 2026-07-27 once 0.10.0 and 0.11.0 both
 shipped without these items, and #57 was closed as superseded by the
-host-driven `__inputs__` source metadata in #82). At this cut, G24 was
+host-driven `__inputs__` source metadata in #82). That scheduling label
+does not establish compatibility: #56 / ADR-0072 changes existing failure
+behavior and removes an error code, so its prepared implementation targets
+2.0, as detailed below. At this cut, G24 was
 calculated from 2026-06-23 via G3 (confirmed by the 2026-07-28 audit, #86).
 ADR-0079 later superseded that calculation and rebased the window to
 2026-08-16, when G5 became the final blocking implementation gate to close.
@@ -453,6 +456,23 @@ all repository release gates are green, and no known critical data-loss or
 security issue remains. G13/G14/G15/G18 continue on the 1.x adoption track.
 The frozen product claim is the in-memory JavaScript data → Excel template →
 `.xlsx` export workflow above, not JXLS feature parity.
+
+### 2.0 — numFmt warned fallback (#56, ADR-0072)
+
+The prepared implementation changes a failed date/number coercion from a
+rejected conversion to output plus `xl3w/cell/numfmt-coercion`, and removes
+the former `xl3/cell/numfmt-coercion` error code. Both the changed default
+behavior and the catalog removal belong to **xl3 2.0 / XTL 2.0**, not an
+additive 1.x release. Keeping the old code in a type union would not keep
+the existing failure contract.
+
+The 1.0 RC and 1.x lines retain the fatal-error contract and their existing
+coercion-error fixtures. The 2.0 work must remain separate from those
+release lines. Before removal, follow STABILITY.md's deprecation policy:
+mark the feature deprecated for at least one minor version and tag its
+fixtures, then complete the public discussion and migration guide required
+for a breaking spec release. Preparing the implementation does not satisfy
+those release prerequisites or change the G3/G24 baseline above.
 
 ## Recruitment and outreach
 

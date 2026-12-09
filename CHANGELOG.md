@@ -4,18 +4,28 @@ All notable changes to xl3 are documented here. The npm package follows
 [Semantic Versioning](https://semver.org/). The XTL language version is tracked
 separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
-## [Unreleased]
+## [Unreleased — 2.0 only]
 
-### Changed — post-1.0 (#56, ADR-0072)
+Prepared for xl3 2.0 / XTL 2.0. These changes are excluded from the
+1.0 RC and 1.x release lines; the current-line changes follow below.
+
+### Changed (#56, ADR-0072)
 
 - Date/number cell-format coercion failures now preserve the original value
   and format, emit `xl3w/cell/numfmt-coercion`, and continue conversion.
   Each warning identifies the output sheet, final cell address, and direct
   source column when known. Warnings are scoped to their output file.
-- **Breaking catalog change:** `xl3/cell/numfmt-coercion` is removed. Hosts
-  must inspect `OutputFile.warnings` instead of catching that error. This
-  change is prepared for a release line permitting the removal; merging it
-  into the 1.0 RC line resets the G3/G24 stability gates.
+- The browser `/try` results combine preview and output warnings, showing
+  the filename and location when available. Filename warnings reported by
+  both phases appear only once.
+- **Breaking behavior and catalog change:** `xl3/cell/numfmt-coercion`
+  is removed, and inputs that previously rejected now return output plus
+  warnings. Hosts must inspect `OutputFile.warnings` instead of catching
+  that error. Retaining an unused error code would not preserve the old
+  failure behavior. Release requires the existing deprecation and migration
+  process in [STABILITY.md](./spec/STABILITY.md#deprecation-policy-post-10).
+
+## [Unreleased]
 
 ### Fixed
 
