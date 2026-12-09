@@ -1,7 +1,13 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { xtlError } from './error-codes.js';
-import { extendSqref, replicatedRowsFor } from './range-extension.js';
+import {
+  extendSqref,
+  hasRelativeRowReference,
+  removeRowsFromSqref,
+  replicatedRowsFor,
+  rowAfterRemoval,
+} from './range-extension.js';
 import type { DataBlock, XtlWarning } from './types.js';
 
 /**
@@ -623,15 +629,42 @@ function mergeWithoutOverwriting(sheet: ExcelJS.Worksheet, merge: DetachedMerge)
  * no-op and only a Stage 2 fixture diff would notice.
  */
 interface RangeCollections {
-  conditionalFormattings?: { ref?: string }[];
+  conditionalFormattings?: { ref?: string; rules?: { formulae?: unknown[] }[] }[];
   dataValidations?: { model?: Record<string, unknown> };
 }
 
+/** True when any of a rule's formulas is anchored to its range by a relative row. */
+function isRowAnchored(formulae: unknown): boolean {
+  return (
+    Array.isArray(formulae) &&
+    formulae.some((f) => typeof f === 'string' && hasRelativeRowReference(f))
+  );
+}
+
+/** True when every cell of one sub-range (`B2`, `$B$2:$C$4`) is in `cols`. */
+function insideColumns(subRange: string, cols: { start: number; end: number }): boolean {
+  return subRange.split(':').every((endpoint) => {
+    const cell = decodeCell(endpoint.replace(/\$/g, '').toUpperCase());
+    return cell !== null && cell.col >= cols.start && cell.col <= cols.end;
+  });
+}
+
+/**
+ * `blockCols` is the block's column span, given only on a sheet with
+ * several blocks. Blocks side by side share their template rows, so the
+ * row rule alone is true of each of them for every range on those rows,
+ * and each block would extend the other's ranges by its own growth. There
+ * a range belongs to the block whose columns hold all of it (ADR-0066,
+ * ADR-0068); one that spans blocks, or sits beside them, is in no block
+ * and stays as authored, like a partial row overlap (rule 1.2). On a
+ * sheet with one block the rule is ADR-0040's as written: rows only.
+ */
 export function extendRangesForExpansion(
   sheet: ExcelJS.Worksheet,
   blockStartRow: number,
   blockEndRow: number,
   delta: number,
+  blockCols?: { start: number; end: number },
 ): void {
   if (delta <= 0) return;
   const collections = sheet as unknown as RangeCollections;
@@ -641,8 +674,16 @@ export function extendRangesForExpansion(
   if (Array.isArray(cfs)) {
     for (const cf of cfs) {
       if (!cf || typeof cf.ref !== 'string') continue;
-      const { ref, changed } = extendSqref(cf.ref, blockStartRow, blockEndRow, delta);
-      if (changed) cf.ref = ref;
+      // Sub-ranges are independent (rule 4), so each is tested on its own.
+      const subRanges = blockCols ? cf.ref.trim().split(/\s+/) : [cf.ref];
+      let anyChanged = false;
+      const parts = subRanges.map((sub) => {
+        if (blockCols && !insideColumns(sub, blockCols)) return sub;
+        const { ref, changed } = extendSqref(sub, blockStartRow, blockEndRow, delta);
+        anyChanged ||= changed;
+        return ref;
+      });
+      if (anyChanged) cf.ref = parts.join(' ');
     }
   }
 
@@ -655,6 +696,7 @@ export function extendRangesForExpansion(
       if (!m) continue; // range-keyed or unparseable — leave it alone
       const col = m[1]!.toUpperCase();
       const row = Number(m[2]);
+      if (blockCols && !insideColumns(`${col}${row}`, blockCols)) continue;
       for (const target of replicatedRowsFor(row, blockStartRow, blockEndRow, delta)) {
         const key = `${col}${target}`;
         // Never overwrite a validation the template already put there.
@@ -663,5 +705,65 @@ export function extendRangesForExpansion(
         }
       }
     }
+  }
+}
+
+/**
+ * Directive rows are deleted from the sheet before any block renders. The
+ * splice moves cells but not CF / DV coordinates, so without this the
+ * ranges stay below the cells they were written for and the ADR-0040
+ * sweep, which compares them with the block's rows, no longer finds them
+ * inside the block (#124).
+ *
+ * A rule whose formula names a relative row is left where it is. Its
+ * formula is anchored to the range's first cell and is never rewritten
+ * (ADR-0046), so moving the range alone would make each cell test the row
+ * below it. Leaving it keeps the rule exactly as it behaved before.
+ */
+export function removeRowsFromRanges(sheet: ExcelJS.Worksheet, removedRows: number[]): void {
+  if (removedRows.length === 0) return;
+  const collections = sheet as unknown as RangeCollections;
+
+  const cfs = collections.conditionalFormattings;
+  if (Array.isArray(cfs)) {
+    for (let i = cfs.length - 1; i >= 0; i--) {
+      const cf = cfs[i];
+      if (!cf || typeof cf.ref !== 'string') continue;
+      if (cf.rules?.some((rule) => isRowAnchored(rule?.formulae))) continue;
+      const ref = removeRowsFromSqref(cf.ref, removedRows);
+      if (ref === '') cfs.splice(i, 1);
+      else cf.ref = ref;
+    }
+  }
+
+  const dvModel = collections.dataValidations?.model;
+  if (dvModel) {
+    const moved: Record<string, unknown> = {};
+    const toMove: [string, number, unknown][] = [];
+    for (const [address, validation] of Object.entries(dvModel)) {
+      const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(address);
+      const anchored = isRowAnchored((validation as { formulae?: unknown } | null)?.formulae);
+      if (!m || anchored) {
+        moved[address] = validation; // stays: range-keyed, unparseable, or row-anchored
+        continue;
+      }
+      toMove.push([m[1]!.toUpperCase(), Number(m[2]), validation]);
+    }
+    // Top to bottom, so that an address kept below is seen by the
+    // validation under it.
+    toMove.sort((a, b) => a[1] - b[1]);
+    for (const [col, templateRow, validation] of toMove) {
+      const row = rowAfterRemoval(templateRow, removedRows);
+      if (row === null) continue; // it sat on a removed row
+      // A cell holds one validation, and one that stayed in place keeps
+      // its cell. The validation that would move there keeps its template
+      // address instead of being dropped; nothing moved onto that address,
+      // because everything above it went to a row above it.
+      const taken = moved[`${col}${row}`] !== undefined;
+      moved[`${col}${taken ? templateRow : row}`] = validation;
+    }
+    // Swap the contents in place: ExcelJS holds this object.
+    for (const key of Object.keys(dvModel)) delete dvModel[key];
+    Object.assign(dvModel, moved);
   }
 }

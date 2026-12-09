@@ -27,6 +27,11 @@ const sidebars: SidebarsConfig = {
     },
     { type: 'doc', id: 'guides/group-and-subtotal', label: '18 · Group and subtotal' },
     { type: 'doc', id: 'guides/jxls-to-xl3', label: '19 · JXLS to xl3' },
+    {
+      type: 'doc',
+      id: 'guides/nodejs-json-excel-template',
+      label: '20 · JSON to Excel in Node.js',
+    },
   ],
 
   // /api — auto-generated from typedoc output. Functions / Interfaces /

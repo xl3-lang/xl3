@@ -17,6 +17,158 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   change is prepared for a release line permitting the removal; merging it
   into the 1.0 RC line resets the G3/G24 stability gates.
 
+### Fixed
+
+- **An aggregate inside another function or an arithmetic expression now
+  returns the aggregate** (#128). `{{ ROUND(SUM([Amount]), 2) }}` and
+  `{{ TEXT(SUM([Amount]), "0.00") }}` rendered `0`, with no error, and the
+  cell was repeated once per source row because the aggregate's `[Amount]`
+  was read as a current-row reference. A nested aggregate now uses the same
+  row set as a top-level one and its cell stays static. Expressions that
+  combine calls with an operator, such as `{{ SUM([Amount]) / COUNT() }}`
+  or `{{ ABS([a]) + ABS([b]) }}`, were parsed as one malformed call; they
+  now evaluate.
+
+- **`IF` and `IFS` conditions compare what the template says** (#130). An
+  operator character inside a string literal was taken as the comparison
+  operator, so `IF("a=b" = "a=b", "yes", "no")` returned `no`. An
+  arithmetic or function-call operand was not evaluated, so
+  `IF([Amount] + 1 > 2, "yes", "no")` returned `yes` for every row. The
+  comparison operator is now the one outside string literals, parentheses,
+  and brackets, and both operands are evaluated first.
+
+- **`&` joins what the template says** (#131). An `&` inside a string
+  literal or a column name was taken as the operator, so `{{ "A&B" }}` and
+  `{{ [R&D] }}` lost their text and `{{ [Name] & " & " & [Amount] }}`
+  rendered `Alpha1`. A function call, arithmetic, or `__config__[key]`
+  operand was written out as its own source text, so
+  `{{ TEXT([Amount], "0.00") & " USD" }}` rendered
+  `TEXT([Amount], "0.00") USD`. `&` now splits only outside string
+  literals, column names, and parentheses, and its operands are evaluated.
+
+- **`COUNT` accepts only a column reference** (#137, ADR-0059).
+  `{{ COUNT("Amount") }}` counted the column named `Amount`, and
+  `{{ COUNT(1) }}` failed as `xl3/source/unknown-column`. Both now raise
+  `xl3/eval/bad-aggregate-arg`, like `SUM`, `AVERAGE`, `MIN`, and `MAX`.
+  `COUNT()`, `COUNT([Column])`, and `COUNT(Source[Column])` are unchanged.
+
+- **Column names with an apostrophe or an unpaired parenthesis work as
+  function arguments.** `{{ IFEMPTY([Owner's Name], [Code]) }}` and
+  `{{ ROUND([Amount (KRW], 0) }}` raised an arity error, and
+  `{{ IF([Owner's A] > 1, "y", "n") }}` could split in the wrong place,
+  because the apostrophe was read as a quote and the parenthesis as
+  structure. A column name now runs to its closing `]`, and a string
+  literal to its closing `"`, wherever they appear in an expression.
+
+- **Arithmetic works without spaces around the operator.**
+  `{{ [Amount]*2 }}` and `{{ SUM([Amount])/COUNT([Amount]) }}` rendered as
+  their own source text, and as a function argument or a condition the
+  unspaced form gave a wrong value with no error:
+  `{{ ROUND([Amount]/3, 2) }}` rendered `0`. An operator is now recognized
+  with or without spaces, as language.md specifies, and a parenthesized
+  operand such as the `(1-0.1)` of `{{ [Amount]*(1-0.1) }}` is evaluated.
+  Unquoted text keeps its reading: an unspaced expression with no column
+  reference and no function call, such as `2024-01-01`, `1/2`, or
+  `(02)-555-0100`, is still text.
+
+- **An expression with an unpaired parenthesis is an error.**
+  `{{ SUM([Amount])) }}` and `{{ ROUND([Amount], 2 }}` now raise
+  `xl3/eval/unsupported-syntax`. A parenthesis inside a string literal or
+  a column name is text and is not counted.
+
+- **A large nested `@group` no longer fails with `RangeError`** (#136). A
+  two-level `@group` over 150,000 rows in one child group stopped with
+  `Maximum call stack size exceeded`: the rows were handed to one call as
+  separate arguments, and the engine limits how many a call takes. Rows
+  are now collected one at a time. The same pattern is removed where one
+  sheet is rendered per group and where `validateSourceJson` collects
+  per-row diagnostics.
+
+- **An invalid `@filter` operator is an error instead of a filter that
+  passes every row** (#132). `==`, `=>`, `><`, `<>`, and `!` were accepted
+  and then matched every row, so a template that looked filtered rendered
+  all of its data. They now raise `xl3/directive/invalid-syntax`. The
+  operators are `=`, `!=`, `>`, `<`, `>=`, `<=`, `in`, and `!in`.
+
+- **`@filter ... in` compares canonical strings** (#135). A Boolean `true`
+  in the data did not match a list entry `TRUE`, and a date or rich-text
+  cell in `__lists__` was read as JavaScript object text. List entries and
+  row values are now both compared in canonical string form, as
+  evaluation.md specifies. A `__lists__` cell holding a formula with no
+  cached result raises `xl3/cell/formula-no-cache` when a filter uses its
+  list; it used to become the entry `[object Object]`.
+
+- **Arithmetic no longer reads `0x10`, `0b10`, `0o17`, or `+5` as a
+  number** (#125, ADR-0064). A source string in one of these forms was
+  computed as 16, 2, 15, or 5. It now raises `xl3/eval/operand-coercion`.
+  Decimals, a leading `-`, thousands separators, and scientific notation
+  such as `1e3` are accepted as before.
+
+- **Reading an undeclared `__config__` or `__inputs__` key is an error**
+  (#126, ADR-0056). `{{ __config__[titel] }}` rendered an empty cell, and
+  `{{ __config__[constructor] }}` rendered JavaScript function text. Both
+  now raise `xl3/expression/unknown-name`; a declared key with an empty
+  value still reads as empty. System keys are readable, as ADR-0056
+  specifies: `{{ __config__[name] }}` used to render an empty cell and now
+  renders the template name. `readInputsSheet(workbook)` now reads the
+  workbook's own `__config__` rows; a value passed in its second argument
+  takes precedence for that key.
+
+- **`XLOOKUP` evaluates its fallback only when no row matches** (#133,
+  ADR-0060). The fallback was evaluated before the search, so an error
+  inside it — for example a nested `XLOOKUP` with no match — failed a
+  lookup that had found its row.
+
+- **`@repeat right` keeps the type of cells that have no `{{ }}`** (#122,
+  ADR-0046). Inside a right-repeat block a number was written as the text
+  `"42"`, a Boolean as `"true"`, a date as its JavaScript text, and a
+  formula as the text `[object Object]`, in every record. These cells now
+  keep their original value, as they already did in a down-repeat block.
+  A shared-formula cell that points at another cell is not carried over
+  when a directive row sits above it; that holds for both directions and
+  is not changed here.
+
+- **`ROW()` works in a `@repeat right` block** (#134). It raised
+  `xl3/cell/row-outside-repeat`; it now returns the 1-based record index,
+  as in a down-repeat block.
+
+- **`XLOOKUP` and `@join` match keys the way `=` compares them** (#129,
+  ADR-0009). Keys were matched as strings, so with rows `"01"` then `"1"`
+  a lookup for `"1"` skipped the first row and returned the second, and a
+  numeric `7` never matched the text `" 7 "` or `"7.0"`. Both now return
+  the first row whose key compares equal. `@join` also stops pairing rows
+  whose keys are both empty: an empty key never matches (ADR-0014).
+
+- **Conditional formatting and data validation stay on the data rows when
+  a directive row is removed** (#124). With `@filter` on row 1 and the data
+  row on row 2, the output had its data on rows 1–3 but the formatting and
+  validation on row 2 only: removing the directive row moved the cells up
+  and left the ranges behind, so the ADR-0040 extension no longer found
+  them inside the block. The ranges now move up with the cells. This
+  covers rules whose formulas do not depend on the range's position: list
+  validations, comparisons with a constant, and formulas with absolute
+  references. A rule whose formula names a relative row, such as
+  `$B2>100`, is left where the template put it, as before: its formula is
+  anchored to the range's first cell and is never rewritten (ADR-0046), so
+  moving the range alone would make each record test the row below it. A
+  validation that would move onto a cell still holding such a rule keeps
+  its template address too, since a cell holds one validation. On a sheet
+  with several blocks a range is extended by the block whose columns hold
+  it, so two blocks side by side each cover their own records; a range
+  that spans blocks or sits beside them is left as authored (ADR-0040,
+  amended 2026-11-20). A range below a block still does not follow the
+  block as it grows (ADR-0036).
+
+- **The CLI no longer overwrites one output with another whose name the
+  filesystem treats as the same** (#123). On the macOS and Windows
+  defaults `Report.xlsx` and `report.xlsx` are one file, as are the
+  composed and decomposed forms of `한글.xlsx`. `xl3 render` wrote both,
+  the second replaced the first, and the run still reported `count: 2`
+  with exit code 0. It now asks the output directory whether any two names
+  collide before writing, exits 1 with `xl3/filename/collision`, and
+  writes nothing. Where the filesystem keeps the names apart, both files
+  are written as before. The library API is unchanged.
+
 ## [1.0.0-rc.3] - 2026-11-03
 
 The third 1.0 release candidate settles what empty data produces and fixes

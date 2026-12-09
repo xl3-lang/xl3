@@ -12,8 +12,15 @@ import type {
 import { normalizeTemplate } from './normalizer.js';
 import { evalCell, evalCellAt } from './template-eval.js';
 import { applyDirectives } from './data-transform.js';
-import { canonicalString, isErrorCellMarker, isHyperlinkMarker } from './functions.js';
+import {
+  buildEqualityIndex,
+  canonicalString,
+  isEmpty,
+  isErrorCellMarker,
+  isHyperlinkMarker,
+} from './functions.js';
 import { xtlError } from './error-codes.js';
+import { configReadValues } from './parser.js';
 import type { FileGroup } from './grouper.js';
 import { partitionByGroupKeys, planEmissionEvents } from './grouper.js';
 import type { SourceData } from './reader.js';
@@ -22,6 +29,7 @@ import {
   deleteBlockRows,
   detachOutsideMerges,
   extendRangesForExpansion,
+  removeRowsFromRanges,
   sanitizeFilename,
   sanitizeSheetName,
   type WorkbookDocument,
@@ -157,6 +165,7 @@ export class Renderer {
   private columns: Set<string>;
   private listSheets: Record<string, string[]>;
   private sources: Record<string, SourceData>;
+  private configValues: Record<string, string>;
 
   constructor(
     parsed: ParsedTemplate,
@@ -167,6 +176,7 @@ export class Renderer {
     this.columns = columns;
     this.listSheets = parsed.listSheets;
     this.sources = sources;
+    this.configValues = configReadValues(parsed.meta, parsed.configVars);
   }
 
   /** Generate a preview-safe filename for a file group (no full render). */
@@ -320,6 +330,9 @@ export class Renderer {
     for (const rowNum of sortedDirectiveRows) {
       document.spliceRowsPreservingMerges(sheet, rowNum, 1);
     }
+    // #124: the splice moves cells, not CF / DV coordinates. Move those too,
+    // so they stay on the cells they were written for.
+    removeRowsFromRanges(sheet, uniqueDirectiveRows);
 
     // Adjust row positions after directive row removal
     const adjustRow = (row: number) => {
@@ -794,7 +807,11 @@ export class Renderer {
     // Runs last, and reads template coordinates directly: the splice
     // moves cells but leaves both collections addressed as authored, so
     // there is no shift to compensate for here.
-    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertCount);
+    // With several blocks on the sheet, only the ranges in this block's
+    // columns are this block's to extend.
+    const rangeCols =
+      st.blocks.length > 1 && hasColScope ? { start: colStart, end: colEnd } : undefined;
+    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertCount, rangeCols);
     return insertCount;
   }
 
@@ -1047,7 +1064,9 @@ export class Renderer {
     // ADR-0040 (ROADMAP G5), grouped path. The delta here counts the
     // subtotal and repeated group rows too, which is correct: the rule is
     // stated over rows the block grew by, not over data records.
-    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertDelta);
+    const rangeCols =
+      st.blocks.length > 1 && hasColScope ? { start: colStart, end: colEnd } : undefined;
+    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertDelta, rangeCols);
     return insertDelta;
   }
 
@@ -1079,23 +1098,27 @@ export class Renderer {
     }
 
     // Read template cells: for each row in block, read the template column range
-    const templateData: Map<
-      number,
-      Map<number, { template: string; style: Partial<ExcelJS.Style>; mergedSlave: boolean }>
-    > = new Map();
+    type TemplateCell = {
+      template: string;
+      rawValue: ExcelJS.CellValue;
+      style: Partial<ExcelJS.Style>;
+      mergedSlave: boolean;
+    };
+    const templateData: Map<number, Map<number, TemplateCell>> = new Map();
     const colWidths: Map<number, number | undefined> = new Map();
 
     for (let r = startRow; r <= endRow; r++) {
       const row = sheet.getRow(r);
-      const rowCells = new Map<
-        number,
-        { template: string; style: Partial<ExcelJS.Style>; mergedSlave: boolean }
-      >();
+      const rowCells = new Map<number, TemplateCell>();
       for (let c = tColStart; c <= tColEnd; c++) {
         const cell = row.getCell(c);
         const val = cellString(cell.value);
         rowCells.set(c, {
           template: val,
+          // #122: keep the original CellValue for cells without a marker,
+          // as the down-repeat path does. Issue #46: a shared formula is
+          // made standalone before it is cloned across records.
+          rawValue: unshareFormula(cell.value, sheet),
           style: cell.style ? { ...cell.style } : {},
           mergedSlave: cell.isMerged && cell.master.address !== cell.address,
         });
@@ -1126,7 +1149,9 @@ export class Renderer {
           if (VAR_PATTERN.test(tmpl.template)) {
             const normalized = normalizeTemplate(tmpl.template, this.columns);
             // Use row data for [field], static context for aggregates.
-            const ctx = { ...staticCtx, ...rowData };
+            // #134: `__rownum` is the 1-based record index ROW() reads,
+            // the same value the down-repeat path provides.
+            const ctx = { ...staticCtx, ...rowData, __rownum: i + 1 };
             cell.value = renderCellValue(
               normalized,
               evalCellAt(sheet.name, cell.address, normalized, ctx),
@@ -1135,7 +1160,10 @@ export class Renderer {
               tmpl.mergedSlave ? undefined : warnings,
             );
           } else if (tmpl.template) {
-            cell.value = tmpl.template as ExcelJS.CellValue;
+            // ADR-0046 (#122): re-emit the ORIGINAL CellValue, so a number,
+            // Boolean, date, formula, or rich-text cell keeps its type in
+            // every record instead of becoming `String(value)`.
+            cell.value = tmpl.rawValue;
           }
 
           if (Object.keys(tmpl.style).length > 0) {
@@ -1160,7 +1188,8 @@ export class Renderer {
   // aggregates like `SUM(Customers[Amount])` can resolve at eval time.
   private reservedSheetCtx(): Record<string, unknown> {
     return {
-      __config__: this.parsed.configVars,
+      // ADR-0056: system keys are readable alongside author-defined rows.
+      __config__: this.configValues,
       __inputs__: this.parsed.resolvedInputs ?? {},
       __lists__: this.parsed.listSheets,
       __sources__: this.sources,
@@ -1175,20 +1204,15 @@ export class Renderer {
     const join = block?.join;
     if (!join) return rows;
     const joinedRows = this.sources[join.joinedSource]?.rows ?? [];
-    // Build an index by the joined-source key for O(1) match lookup.
-    const index = new Map<string, Row>();
-    for (const r of joinedRows) {
-      const v = r[join.joinedKey];
-      if (v === null || v === undefined) continue;
-      const key = canonicalString(v);
-      if (!index.has(key)) index.set(key, r);
-    }
+    // ADR-0014 (#129): pair each primary row with the FIRST joined row
+    // whose key compares equal under ADR-0009 — `"01"` and `1` are the
+    // same key. An empty key never matches.
+    const index = buildEqualityIndex(joinedRows, join.joinedKey);
     const matched: Row[] = [];
     for (const primary of rows) {
       const v = primary[join.primaryKey];
-      if (v === null || v === undefined) continue;
-      const key = canonicalString(v);
-      const joined = index.get(key);
+      if (isEmpty(v)) continue;
+      const joined = index.find(v);
       if (!joined) continue; // inner: drop unmatched
       matched.push({
         ...primary,

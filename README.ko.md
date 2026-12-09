@@ -184,6 +184,10 @@ npm install @xl3-lang/xl3@rc
 
 ## 사용법
 
+템플릿·JSON 데이터·실행 코드·결과 파일이 포함된
+[Node.js에서 기존 Excel 양식 채우기](https://xl3.io/ko/guides/nodejs-json-excel-template)
+가이드를 따라 실행해 볼 수 있습니다.
+
 ```ts
 import { convertJson } from '@xl3-lang/xl3';
 

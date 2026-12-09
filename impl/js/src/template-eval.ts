@@ -1,5 +1,5 @@
 import { functions, canonicalString } from './functions.js';
-import { xtlError } from './error-codes.js';
+import { isXtlError, xtlError } from './error-codes.js';
 
 /**
  * Evaluate a normalized template expression against a data context.
@@ -34,9 +34,25 @@ function lookupReservedRef(trimmed: string, ctx: Record<string, unknown>): unkno
   }
   const key = m[2]!.trim();
   const obj = ctx[ns];
-  if (obj && typeof obj === 'object') {
-    const value = (obj as Record<string, unknown>)[key];
-    return value ?? '';
+  // #126: only a declared key resolves. An own-property check keeps names
+  // the JavaScript prototype defines (`constructor`, `toString`) from
+  // reading as declared values.
+  if (obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key)) {
+    return (obj as Record<string, unknown>)[key] ?? '';
+  }
+  // ADR-0056: an undeclared `__config__` / `__inputs__` key is an error,
+  // not an empty value — a typo must not render as a blank cell.
+  if (ns === '__config__') {
+    throw xtlError(
+      'xl3/expression/unknown-name',
+      `Unknown \`__config__\` key \`${key}\`; not a system key and not declared as an author-defined row.`,
+    );
+  }
+  if (ns === '__inputs__') {
+    throw xtlError(
+      'xl3/expression/unknown-name',
+      `Unknown \`__inputs__\` reference \`${key}\`; no input is declared with that name.`,
+    );
   }
   return '';
 }
@@ -145,6 +161,18 @@ export function evalExpression(normalized: string, ctx: Record<string, unknown>)
   const parts = splitFunctionArgs(trimmed);
   const fn = getFunction(parts[0]);
   if (parts.length >= 1 && fn) {
+    // ADR-0060 (#133): the XLOOKUP fallback is evaluated only when no row
+    // matches. Search without it first; an error inside the fallback must
+    // not fail a lookup that found its row.
+    if (parts[0] === 'xlookupRows' && parts.length === 6) {
+      const search = parts.slice(1, 5).map((arg) => resolveArg(arg, ctx));
+      try {
+        return fn(...search);
+      } catch (e) {
+        if (!isXtlError(e) || e.code !== 'xl3/xlookup/no-match') throw e;
+      }
+      return resolveArg(parts[5]!, ctx);
+    }
     const args = parts.slice(1).map((arg) => resolveArg(arg, ctx));
     return fn(...args);
   }
@@ -298,9 +326,13 @@ function stripOuterParens(expr: string): string {
   while (s.startsWith('(') && s.endsWith(')')) {
     let depth = 0;
     let outer = true;
+    let inQuote = false;
     for (let i = 0; i < s.length - 1; i++) {
       const ch = s[i];
-      if (ch === '(') depth++;
+      // A parenthesis inside a quoted name or literal is text.
+      if (ch === '"') inQuote = !inQuote;
+      else if (inQuote) continue;
+      else if (ch === '(') depth++;
       else if (ch === ')') {
         depth--;
         if (depth === 0) {
@@ -324,7 +356,9 @@ function splitFunctionArgs(expr: string): string[] {
 
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === '"' && parenDepth === 0 && bracketDepth === 0) {
+    // A quote opens a name or literal at any nesting depth; a parenthesis
+    // or bracket inside it is text (`(index . "Amount (KRW")`, `"a)"`).
+    if (ch === '"' && bracketDepth === 0) {
       inQuote = !inQuote;
       current += ch;
     } else if (ch === '(' && !inQuote) {
