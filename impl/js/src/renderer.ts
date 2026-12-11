@@ -11,6 +11,7 @@ import type {
   XtlWarning,
 } from './types.js';
 import { normalizeTemplate } from './normalizer.js';
+import { normalizeFiniteValue } from './value-validity.js';
 import { evalCell, evalCellAt } from './template-eval.js';
 import { applyDirectives } from './data-transform.js';
 import {
@@ -37,15 +38,6 @@ import {
 } from './excel-document.js';
 
 const VAR_PATTERN = /\{\{.*?\}\}/;
-
-/** Convert Excel column letters (A, B, …, Z, AA, …) to 1-based column number. */
-function letterToCol(letters: string): number {
-  let n = 0;
-  for (const ch of letters) {
-    n = n * 26 + (ch.charCodeAt(0) - 64);
-  }
-  return n;
-}
 
 /** Extract string from any ExcelJS cell value (handles richText objects). */
 function cellString(value: ExcelJS.CellValue): string {
@@ -344,71 +336,72 @@ export class Renderer {
         });
       });
 
-      // Apply directives per block and render.
-      // ADR-0066 (column-scoped splice) + ADR-0068 (multi-block):
-      // when blocks have disjoint column ranges, expanding block A
-      // doesn't shift block B (outside-cell preservation kicks in).
-      // We accumulate row-shift only across blocks whose col-range
-      // OVERLAPS a previously expanded block — disjoint blocks
-      // render at their original adjusted positions.
-      type ColRange = { start: number; end: number };
-      const expansionShifts: { range: ColRange; delta: number }[] = [];
-      const shiftForBlock = (b: (typeof adjustedBlocks)[number]) => {
-        let acc = 0;
-        for (const s of expansionShifts) {
-          // Overlap: rangeA.end >= rangeB.start AND rangeB.end >= rangeA.start
-          if (b.templateColEnd >= s.range.start && s.range.end >= b.templateColStart) {
-            acc += s.delta;
-          }
-        }
-        return acc;
-      };
+      // Declaration order does not define layout. Process from top to bottom,
+      // retaining each block's own filtered rows when declarations are reversed.
+      const renderBlocks = adjustedBlocks
+        .map((block, index) => ({ block, rows: blockRows[index]! }))
+        .sort((a, b) => a.block.startRow - b.block.startRow);
 
-      for (const [index, block] of adjustedBlocks.entries()) {
-        const filteredRows = blockRows[index]!;
+      for (const [index, { block, rows: filteredRows }] of renderBlocks.entries()) {
         const staticCtx = this.buildStaticContext(
           fileKey,
           { ...sg, rows: filteredRows },
           block.source,
         );
 
-        const blockShift = shiftForBlock(block);
-
         if (block.direction === 'right') {
-          this.renderDataCols(sheet, block, filteredRows, staticCtx, blockShift);
+          this.renderDataCols(sheet, block, filteredRows, staticCtx, 0);
         } else {
-          const shiftedBlock = {
-            ...block,
-            startRow: block.startRow + blockShift,
-            endRow: block.endRow + blockShift,
-          };
+          // A partially overlapping downstream block must move as a rectangle:
+          // preserving its other columns in place would split its template.
+          // The same ownership extends to its column footers. Disjoint columns,
+          // and side cells above the downstream block, remain stationary.
+          const movingBlocks = [block];
+          for (const { block: later } of renderBlocks.slice(index + 1)) {
+            if (
+              movingBlocks.some(
+                (prior) =>
+                  prior.endRow < later.startRow &&
+                  prior.templateColEnd >= later.templateColStart &&
+                  later.templateColEnd >= prior.templateColStart,
+              )
+            ) {
+              movingBlocks.push(later);
+            }
+          }
+          const movesCell = (row: number, col: number) =>
+            movingBlocks.some(
+              (owner) =>
+                (owner === block || row >= owner.startRow) &&
+                col >= owner.templateColStart &&
+                col <= owner.templateColEnd,
+            );
+          let delta = 0;
           if (filteredRows.length === 0) {
-            if (shiftedBlock.startRow > 0) {
-              deleteBlockRows(sheet, shiftedBlock);
-              expansionShifts.push({
-                range: { start: block.templateColStart, end: block.templateColEnd },
-                delta: -(shiftedBlock.endRow - shiftedBlock.startRow + 1),
-              });
+            if (block.startRow > 0) {
+              deleteBlockRows(sheet, block, movesCell);
+              delta = -(block.endRow - block.startRow + 1);
             }
           } else {
             const asSt: SheetTemplate = {
               ...st,
-              dataStartRow: shiftedBlock.startRow,
-              dataEndRow: shiftedBlock.endRow,
+              dataStartRow: block.startRow,
+              dataEndRow: block.endRow,
               directiveRows: [],
             };
-            const delta = this.renderDataRows(
+            delta = this.renderDataRows(
               document,
               sheet,
               asSt,
               filteredRows,
               block.source,
               block,
+              movesCell,
             );
-            expansionShifts.push({
-              range: { start: block.templateColStart, end: block.templateColEnd },
-              delta,
-            });
+          }
+          for (const later of movingBlocks.slice(1)) {
+            later.startRow += delta;
+            later.endRow += delta;
           }
         }
       }
@@ -488,6 +481,7 @@ export class Renderer {
     dataRows: Row[],
     activeSource = 'default',
     block?: DataBlock,
+    movesCell?: (row: number, col: number) => boolean,
   ): number {
     // ADR-0038 dispatch: a block carrying a `@group` directive or
     // any @subtotal rows takes the grouped emission path.
@@ -503,6 +497,7 @@ export class Renderer {
         groupDir.keys,
         subtotalOffsets,
         block,
+        movesCell,
       );
     }
     if (subtotalOffsets.length > 0) {
@@ -520,6 +515,7 @@ export class Renderer {
     const colEnd = block?.templateColEnd ?? 0;
     const hasColScope = colStart > 0 && colEnd > 0;
     const isInsideCol = (c: number) => !hasColScope || (c >= colStart && c <= colEnd);
+    const movesWithBlock = movesCell ?? ((_row: number, col: number) => isInsideCol(col));
 
     // 1. Read all template rows in the block (including empty styled cells and heights)
     // ADR-0046: keep `rawValue` alongside the stringified `template` so non-{{
@@ -572,7 +568,7 @@ export class Renderer {
     const insertPoint = st.dataStartRow + templateRowCount;
     const restoreOutsideMerges =
       hasColScope && insertCount > 0
-        ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd)
+        ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd, movesWithBlock)
         : undefined;
 
     type OutsideCellSnap = {
@@ -595,30 +591,15 @@ export class Renderer {
       // slaves would corrupt the merge by putting a stray value at
       // the original row while the merge structure moved with the
       // master. Skip merge-slaves whose master is inside the block.
-      const mergeMasterCol = new Map<string, number>(); // 'r,c' → master col
-      const merges = (sheet.model.merges ?? []) as string[];
-      for (const ref of merges) {
-        const m = String(ref).match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/);
-        if (!m) continue;
-        const masterCol = letterToCol(m[1]!);
-        const top = Number(m[2]);
-        const right = letterToCol(m[3]!);
-        const bottom = Number(m[4]);
-        for (let r = top; r <= bottom; r++) {
-          for (let c = masterCol; c <= right; c++) {
-            mergeMasterCol.set(`${r},${c}`, masterCol);
-          }
-        }
-      }
       sheet.eachRow({ includeEmpty: false }, (row, r) => {
         if (r < insertPoint) return;
         row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
-          if (isInsideCol(colNumber)) return;
+          if (movesWithBlock(r, colNumber)) return;
           // Skip merge-slaves whose master is inside the block's
           // col-range — they follow the master via the merge
           // preservation pass.
-          const mc = mergeMasterCol.get(`${r},${colNumber}`);
-          if (mc !== undefined && mc >= colStart && mc <= colEnd) return;
+          if (cell.isMerged && movesWithBlock(Number(cell.master.row), Number(cell.master.col)))
+            return;
           outsideSnapshots.push({
             row: r,
             col: colNumber,
@@ -737,6 +718,7 @@ export class Renderer {
     groupKeys: string[],
     subtotalOffsets: number[],
     block?: DataBlock,
+    movesCell?: (row: number, col: number) => boolean,
   ): number {
     const templateRowCount = st.dataEndRow - st.dataStartRow + 1;
 
@@ -752,6 +734,7 @@ export class Renderer {
     const colEnd = block?.templateColEnd ?? 0;
     const hasColScope = colStart > 0 && colEnd > 0;
     const isInsideCol = (c: number) => !hasColScope || (c >= colStart && c <= colEnd);
+    const movesWithBlock = movesCell ?? ((_row: number, col: number) => isInsideCol(col));
 
     // 1. Read template rows (same shape as renderDataRows so subtotal
     //    rows retain their formatting / merges / static text).
@@ -831,7 +814,7 @@ export class Renderer {
     const insertDelta = totalOutputRows - templateRowCount; // can be ±
     const restoreOutsideMerges =
       hasColScope && insertDelta !== 0
-        ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd)
+        ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd, movesWithBlock)
         : undefined;
 
     if (hasColScope && insertDelta !== 0) {
@@ -844,7 +827,11 @@ export class Renderer {
       sheet.eachRow({ includeEmpty: false }, (row, r) => {
         if (r < firstShiftRow) return;
         row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
-          if (isInsideCol(colNumber)) return;
+          if (movesWithBlock(r, colNumber)) return;
+          // A slave follows its moving master. Clearing its shifted address
+          // during outside restoration would erase that master's footer value.
+          if (cell.isMerged && movesWithBlock(Number(cell.master.row), Number(cell.master.col)))
+            return;
           outsideSnapshots.push({
             row: r,
             col: colNumber,
@@ -1174,6 +1161,7 @@ function renderCellValue(
   value: unknown,
   style: Partial<ExcelJS.Style> | undefined,
 ): ExcelJS.CellValue {
+  value = normalizeFiniteValue(value);
   // ADR-0025: an XtlErrorCell marker (e.g., from division by zero)
   // becomes a real ExcelJS error cell value regardless of cell
   // numFmt. Single-expression text-format and mixed-text cells
@@ -1200,9 +1188,10 @@ function renderCellValue(
   // cells stringify via canonical form (Booleans uppercase, etc.).
   if (!singleExpression) return canonicalString(value) as ExcelJS.CellValue;
   if (numFmt === '@') return canonicalString(value) as ExcelJS.CellValue;
-  if (numFmt && isDateNumFmt(numFmt)) return coerceDateValue(value, numFmt);
-  if (numFmt && isNumericNumFmt(numFmt)) return coerceNumberValue(value, numFmt);
-  return preserveValue(value);
+  if (numFmt && isDateNumFmt(numFmt)) return normalizeFiniteValue(coerceDateValue(value, numFmt));
+  if (numFmt && isNumericNumFmt(numFmt))
+    return normalizeFiniteValue(coerceNumberValue(value, numFmt));
+  return normalizeFiniteValue(preserveValue(value));
 }
 
 function isSingleExpression(tmpl: string): boolean {

@@ -188,11 +188,10 @@ automation becomes an organizational capability.
 npm install @xl3-lang/xl3@rc
 ```
 
-Optional acceleration (rc):
-
-```bash
-npm install @xl3-lang/xl3@rc xl3-wasm
-```
+The JavaScript engine is the reference implementation. Optional WASM
+acceleration requires a backend declaring the supported compatibility
+profile; `xl3-wasm@0.2.1` does not qualify. See
+[backend compatibility](./docs/wasm-compatibility.md).
 
 ## Usage
 
@@ -285,15 +284,18 @@ rendering backend:
 
 ```ts
 await convert(templateBuffer, dataBuffer, { engine: 'auto' });
-//   'auto' (default): try xl3-wasm if installed, fall back to JS silently
-//   'wasm'          : require xl3-wasm; throw if missing or unsupported feature
+//   'auto' (default): use a compatible xl3-wasm backend, otherwise fall back to JS
+//   'wasm'          : require a compatible backend; throw on unsupported features
 //   'js'            : force the ExcelJS path
 ```
 
-Install [`xl3-wasm`](https://www.npmjs.com/package/xl3-wasm) alongside
-xl3 to activate the auto path; the JS engine remains the canonical
-reference, and the wasm engine falls back to it for any template it
-can't yet handle. Available in 0.9.0-rc.1 onwards.
+Installing [`xl3-wasm`](https://www.npmjs.com/package/xl3-wasm) alone does
+not activate acceleration. Unversioned backends, including `0.2.1`, can
+return incorrect totals without throwing; `auto` therefore uses JS and
+explicit `wasm` rejects them. A backend must declare the
+[`xl3-source-output/1` compatibility profile](./docs/wasm-compatibility.md)
+to be eligible. Auto still falls back to JS on a backend error;
+`preview` with `auto` always uses JS.
 
 ### Browser via `<script>` (no bundler)
 

@@ -455,27 +455,55 @@ function sameStyle(a: unknown, b: unknown): boolean {
   );
 }
 
-/** Remove a vertical block without moving any cells in neighboring columns. */
+/** Remove a vertical block, retaining stationary columns outside its dependent blocks. */
 export function deleteBlockRows(
   sheet: ExcelJS.Worksheet,
   block: Pick<DataBlock, 'startRow' | 'endRow' | 'templateColStart' | 'templateColEnd'>,
+  movesCell?: (row: number, col: number) => boolean,
 ): void {
   const { startRow, endRow, templateColStart, templateColEnd } = block;
   const count = endRow - startRow + 1;
   const inside = (col: number) => col >= templateColStart && col <= templateColEnd;
-  const outsideMerge = (cell: ExcelJS.Cell) => cell.isMerged && !inside(Number(cell.master.col));
+  const moves = movesCell ?? ((_row: number, col: number) => inside(col));
+  const outsideMerge = (cell: ExcelJS.Cell) =>
+    cell.isMerged && !moves(Number(cell.master.row), Number(cell.master.col));
   const movedMerges: DetachedMerge[] = [];
+  // A downstream block can move into a column that was stationary above it.
+  // Reject occupied destinations even if that template cell is blank: otherwise
+  // the next block would capture the outside value as part of its own template.
+  if (movesCell) {
+    sheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
+      if (rowNumber < startRow) return;
+      row.eachCell({ includeEmpty: true }, (cell, col) => {
+        if (
+          !moves(rowNumber, col) &&
+          moves(rowNumber + count, col) &&
+          (cell.value !== null || cell.isMerged || Object.keys(cell.style).length > 0)
+        ) {
+          throw xtlError(
+            'xl3/block/overlap',
+            `Moving a downstream block to ${sheet.name}!${cell.address} would overwrite an outside cell`,
+          );
+        }
+      });
+    });
+  }
   // A merge owned by the block can extend into neighboring columns.
   // Refuse a move that would overwrite those cells or intersect their
   // merges instead of silently discarding data in ExcelJS.mergeCells.
   for (const ref of sheet.model.merges ?? []) {
     const merge = decodeMerge(ref as string);
-    if (!merge || !inside(merge.left) || merge.top <= endRow) continue;
+    if (!merge || !moves(merge.top, merge.left) || merge.top <= endRow) continue;
     for (let r = merge.top - count; r <= merge.bottom - count; r++) {
       for (let c = templateColEnd + 1; c <= merge.right; c++) {
+        if (moves(merge.top, c)) continue;
         const target = sheet.getCell(r, c);
         const master = target.master;
-        if (target.isMerged && inside(Number(master.col)) && Number(master.row) >= startRow) {
+        if (
+          target.isMerged &&
+          moves(Number(master.row), Number(master.col)) &&
+          Number(master.row) >= startRow
+        ) {
           continue; // This merge will itself be removed or shifted.
         }
         if (target.value !== null || target.isMerged) {
@@ -491,7 +519,7 @@ export function deleteBlockRows(
   // merges retain their coordinates, even when they share the deleted rows.
   for (const ref of [...(sheet.model.merges ?? [])]) {
     const merge = decodeMerge(ref as string);
-    if (!merge || !inside(merge.left) || merge.top < startRow) continue;
+    if (!merge || !moves(merge.top, merge.left) || merge.top < startRow) continue;
     sheet.unMergeCells(merge.top, merge.left, merge.bottom, merge.right);
     if (merge.top > endRow) movedMerges.push(snapshotMergeStyles(sheet, merge));
   }
@@ -506,7 +534,7 @@ export function deleteBlockRows(
     row.eachCell({ includeEmpty: true }, (cell, col) => {
       // A slave can be inside the block while its master is outside it.
       // Writing the slave would mutate that neighboring master as well.
-      if (!inside(col) || outsideMerge(cell)) return;
+      if (!moves(rowNumber, col) || outsideMerge(cell)) return;
       if (rowNumber > endRow) {
         movedCells.push({ row: rowNumber - count, col, value: cell.value, style: cell.style });
       }
@@ -545,12 +573,16 @@ export function detachOutsideMerges(
   startRow: number,
   colStart: number,
   colEnd: number,
+  movesCell?: (row: number, col: number) => boolean,
 ): () => void {
   const preserved: DetachedMerge[] = [];
   for (const ref of [...(sheet.model.merges ?? [])]) {
     const merge = decodeMerge(ref as string);
     if (!merge || merge.bottom < startRow) continue;
-    if (merge.left >= colStart && merge.left <= colEnd) continue;
+    if (
+      movesCell ? movesCell(merge.top, merge.left) : merge.left >= colStart && merge.left <= colEnd
+    )
+      continue;
     sheet.unMergeCells(merge.top, merge.left, merge.bottom, merge.right);
     // Capture after unmerging: slaves now carry their inherited row/column
     // styles. Only subsequent changes should prevent restoring this merge.

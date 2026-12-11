@@ -8,7 +8,8 @@ import {
   wasmReadTemplateInputs,
 } from '../wasm-bridge.js';
 
-vi.mock('../wasm-bridge.js', () => ({
+vi.mock('../wasm-bridge.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../wasm-bridge.js')>()),
   tryLoadWasmEngine: vi.fn(),
   wasmConvert: vi.fn(),
   wasmPreview: vi.fn(),
@@ -17,11 +18,14 @@ vi.mock('../wasm-bridge.js', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // Deliberately simulate an installed old engine. It must never get the
-  // chance to silently ignore or reject the new reserved settings sheet.
-  vi.mocked(tryLoadWasmEngine).mockResolvedValue(
-    {} as Awaited<ReturnType<typeof tryLoadWasmEngine>>,
-  );
+  // Even a backend declaring the source/output profile must not receive
+  // the JS-only reserved rendering settings sheet.
+  vi.mocked(tryLoadWasmEngine).mockResolvedValue({
+    convert: vi.fn(),
+    preview: vi.fn(),
+    readTemplateInputs: vi.fn(),
+    xl3Compatibility: () => 'xl3-source-output/1',
+  } as Awaited<ReturnType<typeof tryLoadWasmEngine>>);
   vi.mocked(wasmConvert).mockReturnValue([]);
   vi.mocked(wasmPreview).mockReturnValue({ files: [], sources: [] });
   vi.mocked(wasmReadTemplateInputs).mockReturnValue([]);

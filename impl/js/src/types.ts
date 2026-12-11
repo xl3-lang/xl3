@@ -32,11 +32,11 @@ export interface ConvertOptions {
   inputs?: Record<string, unknown>;
   /**
    * Which render engine to use.
-   * - `'auto'` (default) — try `xl3-wasm` if it's installed and
-   *   instantiable; otherwise fall back to the ExcelJS path. Falls
+   * - `'auto'` (default) — try `xl3-wasm` if it loads and declares the
+   *   required compatibility profile; otherwise use ExcelJS. Falls
    *   through to ExcelJS on any wasm-side error too.
-   * - `'wasm'` — require `xl3-wasm`; throw if it's not available or
-   *   the call errors. Useful in tests that need to assert the wasm
+   * - `'wasm'` — require a compatible `xl3-wasm`; throw if it's missing,
+   *   incompatible, or the call errors. Useful in tests that assert the wasm
    *   path is the one being exercised.
    * - `'js'` — force the original ExcelJS path. Useful as a kill
    *   switch when a wasm regression is suspected.
@@ -112,10 +112,10 @@ export interface EngineInfo {
   version: string;
   /**
    * Which backend an `engine: 'auto'` call resolves to right now:
-   * `'wasm'` when the optional `xl3-wasm` dependency loads and
-   * instantiates, `'js'` otherwise.
+   * `'wasm'` when the optional `xl3-wasm` dependency loads, instantiates,
+   * and declares the required compatibility profile; `'js'` otherwise.
    *
-   * This reports what is *available*, not what ran. `'auto'` still falls
+   * This reports what is *eligible*, not what ran. `'auto'` still falls
    * back to the JS path per-call when a template uses a feature outside
    * the wasm engine's support matrix, so a `'wasm'` answer does not mean
    * every conversion took that path. It describes the `.xlsx` source path
