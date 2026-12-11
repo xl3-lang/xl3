@@ -11,6 +11,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { checkPreviewFlow } from './preview-flow-checks.mjs';
+import { checkConversionWarnings } from './conversion-warning-checks.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -130,6 +131,7 @@ try {
   await inputContext.close();
 
   await checkPreviewFlow(browser, baseUrl, pageErrors);
+  await checkConversionWarnings(browser, baseUrl, pageErrors);
 
   if (pageErrors.length > 0) {
     throw new Error(`page errors: ${pageErrors.join(' | ')}`);

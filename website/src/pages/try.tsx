@@ -6,6 +6,7 @@ import BrowserOnly from '@docusaurus/BrowserOnly';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import clsx from 'clsx';
 import type { OutputFile } from '@xl3-lang/xl3';
+import { collectConversionWarnings, type ConversionWarning } from '../lib/conversionWarnings';
 import styles from './try.module.css';
 
 // Sample files shipped under website/static/playground-samples/. ko ships its
@@ -87,7 +88,7 @@ function Converter() {
   const [previewInfo, setPreviewInfo] = useState<{
     sources: Array<{ name: string; rowCount: number; headers: string[] }>;
     files: Array<{ filename: string; sheets: Array<{ name: string; rowCount: number }> }>;
-    warnings: Array<{ message: string }>;
+    warnings: ConversionWarning[];
   } | null>(null);
   // A string identifies the locale sample; a File identifies an upload.
   // `undefined` is the only "never loaded" sentinel — using null here made
@@ -157,7 +158,7 @@ function Converter() {
         setPreviewInfo({
           sources: previewResult.sources,
           files: previewResult.files,
-          warnings: previewResult.warnings,
+          warnings: collectConversionWarnings(previewResult.warnings, outputs),
         });
         if (outputs.length === 0) {
           setStatus({
@@ -518,7 +519,11 @@ function Converter() {
                 </h4>
                 <ul>
                   {previewInfo.warnings.map((w, i) => (
-                    <li key={i}>{w.message}</li>
+                    <li key={i}>
+                      {w.filename && <strong>{w.filename}: </strong>}
+                      {w.location && <span>{w.location} · </span>}
+                      {w.message}
+                    </li>
                   ))}
                 </ul>
               </section>

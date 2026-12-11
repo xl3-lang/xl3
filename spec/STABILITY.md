@@ -136,6 +136,21 @@ one is 2.0-only and resets both gates.
 | 0.13.0 | `VERSION`, `getEngineInfo` exports + `EngineInfo` type | xl3#103 |
 | 1.0.0-rc.1 | `validateSource`, `validateSourceJson` exports + validation report types | ADR-0078 |
 
+**Prepared 2.0 change (ADR-0072).** The new
+`xl3w/cell/numfmt-coercion` warning accompanies a change from rejected
+conversion to successful output and removal of the former
+`xl3/cell/numfmt-coercion` error code. The combined change targets
+**xl3 2.0 / XTL 2.0**. Retaining the old code alone would not preserve the
+failure behavior required by the existing contract. This is not an entry
+in the additive changes log or part of the 1.0 RC / 1.x contract.
+
+The 1.0 RC and 1.x release lines keep the fatal-error behavior, error code,
+and existing error fixtures. The 2.0 removal remains subject to the
+deprecation policy below, public discussion, and a migration guide.
+Preparing it separately does not change the published RC calendar or the
+G3/G24 baseline. Merging it into the 1.0 RC line would reset those gates;
+this plan does not take that path.
+
 The export count is unchanged by the G21 work — `signal` is a property on
 the already-frozen `ConvertOptions`, not a new export. It goes 15 → 17
 with xl3#103 and 17 → 19 with ADR-0078. These changes are additive under the breaking-change
