@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-09-13
 - **Spec target:** XTL 0.1, explicit formula adjustment mode
-- **Affects:** ADR-0046, ADR-0080, evaluation.md, parser, renderer, CLI through the existing APIs
+- **Affects:** ADR-0011, ADR-0046, ADR-0080, evaluation.md, parser, renderer, CLI through the existing APIs
 
 ## Context
 
@@ -18,7 +18,16 @@ second Excel calculation engine to solve this problem.
 
 ## Decision
 
-Add the optional `__config__` system key `formula_mode`:
+Add the optional reserved sheet `__render__` for template-controlled render
+options. Column A contains the option key and column B its literal value.
+There is no header row. For example:
+
+```text
+__render__!A1: formula_mode
+__render__!B1: adjust
+```
+
+The only supported option in this revision is `formula_mode`:
 
 - Omitted or `preserve`: ADR-0046 remains unchanged, including caches and
   verbatim references. Existing fixture 129 remains unchanged.
@@ -27,18 +36,26 @@ Add the optional `__config__` system key `formula_mode`:
 - Any other value, including an explicitly empty value, raises
   `xl3/formula/invalid-mode`.
 
-The setting is case-sensitive. It is available through `TemplateMeta` and
-`writeConfigSheet`. Like other system keys it can be read as
-`{{ __config__[formula_mode] }}` in cells and input metadata. This reads the
-declared value, or an empty string when omitted; the rendering default is
-still `preserve`.
+Keys and values are case-sensitive. Rows without a key are ignored. A
+non-empty key other than `formula_mode` raises `xl3/render/unknown-option`;
+this includes an accidentally authored `key` / `value` header row. An absent
+sheet, empty sheet, or absent `formula_mode` option means `preserve`.
 
-Reserving the key changes the author-defined config namespace. Authors
-previously using `formula_mode` as an arbitrary config variable must rename
-that row and its references before upgrading to an implementation of this
-contract, even if they do not enable adjustment. For example, a previous
-author value `quarterly` now raises `xl3/formula/invalid-mode` during template
-reading. Existing templates without that key retain the default behavior.
+`__render__` is a declaration sheet, not an expression dictionary. Reading
+`__render__[...]` in a cell or input metadata raises
+`xl3/eval/unsupported-syntax`. The sheet is removed from output workbooks.
+
+`__config__.formula_mode` remains an ordinary author-defined value. It does
+not select a rendering mode, even when its value is `adjust` or `preserve`.
+`{{ __config__[formula_mode] }}` reads that author value; an undeclared key
+still raises `xl3/expression/unknown-name`. The existing config/input name
+collision rule remains unchanged.
+
+The parsed setting is available as optional `TemplateMeta.formula_mode`.
+When that property is supplied, `writeConfigSheet` writes the option to a
+hidden `__render__` sheet, separately from its normal `__config__` metadata.
+When the property is omitted, it leaves any existing `__render__` sheet
+untouched. No new public runtime export is needed.
 
 ### Supported layout and syntax
 
@@ -128,9 +145,12 @@ recalculate. Styling, values and existing layout rules are unchanged.
 
 ### Engine selection and diagnostics
 
-The JavaScript implementation supports this mode. The host's `auto` mode
-must route these templates to JS instead of letting an older WASM engine
-silently ignore the option. Explicit `engine: 'wasm'` must fail clearly.
+The JavaScript implementation supports `__render__`. Its presence requires
+JS even when it is empty or declares `preserve`: conversion, preview and
+input discovery in `auto` mode must use JS instead of letting an older WASM
+engine ignore the sheet. Explicit `engine: 'wasm'` must fail clearly.
+An author-defined `__config__.formula_mode` alone does not change backend
+selection.
 Other engines must implement the mode before claiming its fixtures; passing
 the older corpus does not establish support for this addition.
 
@@ -152,11 +172,15 @@ sheet plan, not proof of fully calculated or geometrically valid formulas.
 
 ## Compatibility
 
-No public runtime export changes. The optional metadata field and four error
-codes are additive, and formula adjustment requires an explicit setting.
-Reserving `formula_mode`, however, can break templates that used that name
-for an author-defined value; the migration above is required before upgrade.
-This template-contract change must be considered in release compatibility
-review rather than described as entirely backwards-compatible. Test a copy
-of an existing template before deployment. The package is not released by
-this change.
+Existing valid templates keep their behavior. ADR-0011 already reserves
+the entire `^__[a-z]+__$` namespace for the engine, so introducing a declared
+`__render__` sheet does not take an author-defined sheet name or config key.
+The optional metadata field and five error codes are additive: four
+`xl3/formula/*` codes and `xl3/render/unknown-option`. The existing 19 public
+runtime exports are unchanged.
+
+An earlier, unreleased revision of PR #112 placed the option in `__config__`.
+Templates authored specifically for that revision must move the rendering
+option row to `__render__`; author-defined config values stay in `__config__`.
+This is a change to an unreleased PR format, not a migration of the released
+template contract. The package is not released by this change.

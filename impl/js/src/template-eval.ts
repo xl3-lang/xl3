@@ -32,6 +32,12 @@ function lookupReservedRef(trimmed: string, ctx: Record<string, unknown>): unkno
       `__sources__ is a declaration sheet, not a value dictionary; use the source name directly (e.g., ${m[2]!.trim()}[Column])`,
     );
   }
+  if (ns === '__render__') {
+    throw xtlError(
+      'xl3/eval/unsupported-syntax',
+      '__render__ declares engine options and cannot be read as a value dictionary; use __config__ for author-defined values',
+    );
+  }
   const key = m[2]!.trim();
   const obj = ctx[ns];
   // #126: only a declared key resolves. An own-property check keeps names

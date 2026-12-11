@@ -21,7 +21,7 @@ data.xlsx
 
 ## 保留工作表（Reserved Sheets）
 
-xl3 定义了四个保留的工作表名。任何名称匹配双下划线包裹模式 `__<name>__` 的工作表都保留供引擎使用。作者不得（**MUST NOT**）创建这种形态的工作表；其余一切都属于模板内容。
+xl3 定义了五个保留的工作表名。任何名称匹配双下划线包裹模式 `__<name>__` 的工作表都保留供引擎使用。作者不得（**MUST NOT**）用未定义的名称创建这种形态的工作表；其余一切都属于模板内容。
 
 | 工作表 | 用途 |
 |---|---|
@@ -29,6 +29,7 @@ xl3 定义了四个保留的工作表名。任何名称匹配双下划线包裹�
 | `__inputs__` | 运行时输入声明（集合；见 [输入](#输入inputs)） |
 | `__sources__` | 命名外部数据源声明（集合；见 [外部数据源](#external-data-sources)，依 ADR-0012） |
 | `__lists__` | 作者自定义的成员列表（集合；见 [列表工作表](#列表工作表list-sheets)） |
+| `__render__` | 模板渲染选项声明（见 [Render Options](#render-options)，ADR-0081） |
 
 从单元格表达式引用保留工作表内容时，使用 Excel 结构化引用形式 `__sheet__[key]` —— 与未来某个 ADR 中用于多源列的形式相同。旧式 `_<name>` 引用语法在本版本中已淘汰。
 
@@ -53,6 +54,26 @@ xl3 定义了四个保留的工作表名。任何名称匹配双下划线包裹�
 依 ADR-0056，无论 `key` 是系统槽位还是作者自定义槽位，`__config__[key]` 的读取形式都解析为该单元格的值。`{{ __config__[name] }}`、`{{ __config__[output_file_pattern] }}` 等都是合法读取。写入侧的限制（作者不能以系统键名**声明**一行）保持不变。读取未知键会抛出 `xl3/expression/unknown-name`。
 
 需要*每次运行*取值的模板改用 `__inputs__` 工作表（见 [输入](#输入inputs)）。
+
+## 渲染选项（Render Options） {#render-options}
+
+可选的 `__render__` 工作表不设表头行，A 列写键，B 列写字面值。目前仅支持
+`formula_mode`：`preserve` 保留 ADR-0046 的行为，`adjust` 启用
+[ADR-0081](/spec/decisions/opt-in-formula-adjustment) 的引用调整。省略工作表或
+选项时默认 `preserve`，空工作表也一样。键和值区分大小写。声明为空或无效的
+模式引发 `xl3/formula/invalid-mode`，未知的非空键引发
+`xl3/render/unknown-option`；没有键的行会被忽略。
+
+此工作表会从输出中删除，也不是表达式字典。在单元格或输入元数据中使用
+`__render__[...]` 会引发 `xl3/eval/unsupported-syntax`。
+`__config__.formula_mode` 仍是作者自定义值，不影响渲染。现有读取规则和
+config/input 名称冲突规则保持不变。
+
+向 `writeConfigSheet` 提供可选的 `TemplateMeta.formula_mode` 属性时，
+设置会写入隐藏的 `__render__`；省略该属性则不修改已有的 `__render__`。
+只要模板含有此工作表，即使为空或为 `preserve`，转换、预览和输入读取也需要
+JS：自动选择使用 JS，显式 WASM 会失败。同名的 config 自定义值本身不会
+改变引擎选择。
 
 ## 外部数据源（External Data Sources） {#external-data-sources}
 

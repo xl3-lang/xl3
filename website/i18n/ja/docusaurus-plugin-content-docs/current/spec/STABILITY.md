@@ -6,6 +6,18 @@ slug: /spec/stability
 
 ## 現在の状況
 
+未リリースの [ADR-0081](/spec/decisions/opt-in-formula-adjustment) は、任意の
+`__render__` 宣言シートと `TemplateMeta.formula_mode` を追加します。
+追加されるエラーコードは `xl3/formula/invalid-mode`、
+`xl3/formula/unsupported-reference`、`xl3/formula/unsupported-layout`、
+`xl3/formula/invalid-reference`、`xl3/render/unknown-option` の 5 個です。
+既存の有効なテンプレートと 19 個のランタイムエクスポートは変わりません。
+`__config__.formula_mode` は独自値のままで、描画モードには影響しません。
+`__render__` は ADR-0011 が既に予約した名前空間を使います。空や `preserve`
+でも JS が必要で、自動選択は JS、明示的な WASM はエラーになります。
+移行が必要なのは未リリースの PR #112 の旧形式を試したテンプレートだけです。
+その描画オプション行を `__render__` に移し、既存の独自値はそのままにします。
+
 XTL のバージョンは **0.1** です。リファレンス実装は npm 上で `@xl3-lang/xl3` として XTL 0.1 を配布し、パッケージバージョンは仕様とは独立して動きます。ADR-0079 により、1.0 は完成した技術契約が G24 の 90 日安定性ウィンドウを通過するまで延期されます。第二言語ポート、外部 ADR、本番事例は 1.x 採用目標として公開追跡しますが、1.0 はブロックしません。
 
 1.0 で凍結される契約のドラフトは既に書き上がっています。残る延期理由は技術的ソークであり、機能やエコシステムの完全性ではありません。

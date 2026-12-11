@@ -1,6 +1,6 @@
 # Conformance dashboard
 
-_Generated 2026-12-09T09:07:28.206Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
+_Generated 2026-12-11T01:28:26.038Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
 
 ## Reference implementation
 

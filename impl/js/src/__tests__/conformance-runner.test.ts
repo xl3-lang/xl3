@@ -391,7 +391,7 @@ describe('Stage 1 sheet selection (#154)', () => {
     }
   }
 
-  it.each(['Report', '_Report', '_config', '__Report'])(
+  it.each(['Report', '_Report', '_config', '__Report', '__Render__'])(
     'detects different cell values in the ordinary sheet %s',
     async (name) => {
       const result = await compareSheets(
@@ -420,14 +420,14 @@ describe('Stage 1 sheet selection (#154)', () => {
     expect(result.diff).toContain(`${kind} sheet: _Report`);
   });
 
-  it('matches ordinary underscore sheets while ignoring the four reserved auxiliary sheets', async () => {
+  it('matches ordinary underscore sheets while ignoring known reserved auxiliary sheets', async () => {
     const result = await compareSheets(
       (wb) => {
         wb.addWorksheet('_Report').getCell('A1').value = 'same';
       },
       (wb) => {
         wb.addWorksheet('_Report').getCell('A1').value = 'same';
-        for (const name of ['__config__', '__inputs__', '__sources__', '__lists__']) {
+        for (const name of ['__config__', '__inputs__', '__sources__', '__lists__', '__render__']) {
           wb.addWorksheet(name).getCell('A1').value = 'auxiliary';
         }
       },

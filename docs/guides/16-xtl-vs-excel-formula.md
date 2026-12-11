@@ -2,11 +2,13 @@
 
 ## Opt in to formula reference adjustment (unreleased)
 
-Add this row to the template's `__config__` sheet:
+Add a `__render__` sheet to the template and fill these cells. There is no
+header row: column A contains keys and column B literal values.
 
-| key | value |
+| Cell | Value |
 |---|---|
-| `formula_mode` | `adjust` |
+| A1 | `formula_mode` |
+| B1 | `adjust` |
 
 For a single vertical, ungrouped data block, `=B2*2` now becomes
 `=B3*2`, `=B4*2`, etc. in repeated rows. A footer `=SUM(B2:B2)`
@@ -29,17 +31,24 @@ follow ADR-0080: static sheets and unrelated formulas remain, while formulas
 inside the deleted block emit no copies. Formulas and surviving references
 below the block move upward. A reference to a deleted cell, including a
 range endpoint, raises `xl3/formula/invalid-reference`; ranges whose endpoints
-survive can shrink. JS supports this mode; automatic backend selection uses
-JS and explicit WASM fails.
+survive can shrink. Any template containing `__render__` uses JS, including
+an empty sheet or `preserve`: automatic backend selection uses JS and
+explicit WASM fails for conversion, preview and input discovery.
 
 Leave the setting absent, or use `preserve`, for the existing behavior
 described below. Test a copy of an existing template before enabling
 adjustment. Full rules: [ADR-0081](../../spec/decisions/0081-opt-in-formula-adjustment.md).
 
-`formula_mode` is now a reserved config key. If an older template used that
-name for an author-defined variable, rename the row and its references before
-upgrading, even if you leave adjustment disabled. Other values now fail with
-`xl3/formula/invalid-mode`.
+An absent sheet or option defaults to `preserve`. An unknown non-empty key
+raises `xl3/render/unknown-option`; a declared empty or invalid mode raises
+`xl3/formula/invalid-mode`. `__render__` is removed from the output and is
+not an expression dictionary: `__render__[...]` raises
+`xl3/eval/unsupported-syntax` in cells and input metadata.
+
+Existing `__config__.formula_mode` author values keep their meaning and do
+not select a mode or change backend selection. Only templates testing the
+earlier, unreleased PR #112 format need to move the rendering-option row
+from `__config__` to `__render__`; existing author values stay where they are.
 
 ## Common gotchas — start here
 

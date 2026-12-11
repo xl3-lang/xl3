@@ -139,6 +139,16 @@ function applyResolvedInputs(parsed: ParsedTemplate, options?: ConvertOptions): 
   parsed.resolvedInputs = resolveInputs(parsed.inputs, options?.inputs);
 }
 
+function assertWasmSupportsTemplate(parsed: ParsedTemplate): void {
+  // Older backends do not recognize this reserved sheet, including an
+  // empty sheet or explicit preserve mode. User config values are unrelated.
+  if (parsed.workbook.getWorksheet('__render__')) {
+    throw new Error(
+      'A template with __render__ requires the JavaScript engine; use engine: "js" or "auto"',
+    );
+  }
+}
+
 async function renderPreparedConversion(
   prepared: PreparedConversion,
   signal?: AbortSignal,
@@ -316,11 +326,7 @@ export async function convert(
         // we accept paying it twice (once here, once inside the JS
         // fallback) rather than reorganising the call sites.
         const parsed = await parseTemplate(templateBuffer);
-        if (parsed.meta.formula_mode === 'adjust') {
-          throw new Error(
-            'formula_mode=adjust requires the JavaScript engine; use engine: "js" or "auto"',
-          );
-        }
+        assertWasmSupportsTemplate(parsed);
         const manifest = extractManifest(parsed.workbook);
         // wasmConvert is synchronous, so a throw from it still lands in
         // the catch below and 'auto' still falls back to the JS path.
@@ -373,11 +379,7 @@ export async function preview(
   throwIfAborted(options?.signal);
   if (options?.engine === 'wasm') {
     const parsed = await parseTemplate(templateBuffer);
-    if (parsed.meta.formula_mode === 'adjust') {
-      throw new Error(
-        'formula_mode=adjust requires the JavaScript engine; use engine: "js" or "auto"',
-      );
-    }
+    assertWasmSupportsTemplate(parsed);
     const engine = await tryLoadWasmEngine();
     if (!engine) {
       throw new Error(
@@ -497,10 +499,13 @@ export async function readTemplateInputs(
   options?: { engine?: 'auto' | 'wasm' | 'js' },
 ): Promise<InputSpec[]> {
   const engineMode = options?.engine ?? 'auto';
+  let parsed: ParsedTemplate | undefined;
   if (engineMode !== 'js') {
     const engine = await tryLoadWasmEngine();
     if (engine) {
       try {
+        parsed = await parseTemplate(templateBuffer);
+        assertWasmSupportsTemplate(parsed);
         return wasmReadTemplateInputs(engine, templateBuffer);
       } catch (e) {
         if (engineMode === 'wasm') throw e;
@@ -512,8 +517,7 @@ export async function readTemplateInputs(
       );
     }
   }
-  const parsed = await parseTemplate(templateBuffer);
-  return parsed.inputs;
+  return (parsed ?? (await parseTemplate(templateBuffer))).inputs;
 }
 
 /**

@@ -2,21 +2,21 @@
 
 ## Current state
 
-Unreleased ADR-0081 adds opt-in `TemplateMeta.formula_mode` and the error
-codes `xl3/formula/invalid-mode`, `xl3/formula/unsupported-reference`,
-`xl3/formula/unsupported-layout`, and `xl3/formula/invalid-reference`.
-Existing templates retain ADR-0046 formula behavior when the option is
-omitted. See [the adjustment contract](./decisions/0081-opt-in-formula-adjustment.md)
-before enabling it; current WASM ports do not support this mode.
+Unreleased ADR-0081 adds the optional `__render__` declaration sheet,
+`TemplateMeta.formula_mode`, and five error codes:
+`xl3/formula/invalid-mode`, `xl3/formula/unsupported-reference`,
+`xl3/formula/unsupported-layout`, `xl3/formula/invalid-reference`, and
+`xl3/render/unknown-option`. Existing valid templates retain their behavior;
+`__config__.formula_mode` remains an author-defined value and does not enable
+adjustment. The new sheet uses the namespace already reserved by ADR-0011.
+See [the adjustment contract](./decisions/0081-opt-in-formula-adjustment.md).
+Any template containing `__render__` requires JS, including empty or
+`preserve` declarations; `auto` uses JS and explicit WASM fails.
 
-The new system key also reserves `formula_mode` in `__config__`. Templates
-that previously used it as an author-defined variable must rename the row
-and its references before upgrading, even when adjustment is not enabled.
-Values other than `preserve` or `adjust` now fail template reading with
-`xl3/formula/invalid-mode`. The metadata field and error codes are additive,
-but this namespace change is a template-compatibility break; it is not an
-entirely additive release change. Release planning must account for that
-migration under the policies below. No package release is included here.
+The change is additive and keeps the 19 public runtime exports. Only
+templates testing the earlier, unreleased PR #112 format need to move their
+rendering option from `__config__` to `__render__`. Released author-defined
+config values require no migration. No package release is included here.
 
 XTL is at version **0.1**. The reference impl ships XTL 0.1 as
 `@xl3-lang/xl3` on npm; its package version moves on a timeline
@@ -151,7 +151,7 @@ one is 2.0-only and resets both gates.
 | 0.12.0 | `xl3/abort/cancelled` error code | ROADMAP G21 |
 | 0.13.0 | `VERSION`, `getEngineInfo` exports + `EngineInfo` type | xl3#103 |
 | 1.0.0-rc.1 | `validateSource`, `validateSourceJson` exports + validation report types | ADR-0078 |
-| Unreleased | Optional `TemplateMeta.formula_mode` and four `xl3/formula/*` error codes; see the separate config-key compatibility note above | ADR-0081 |
+| Unreleased | Optional `__render__` sheet and `TemplateMeta.formula_mode`; four `xl3/formula/*` codes and `xl3/render/unknown-option` | ADR-0081 |
 
 The export count is unchanged by the G21 work — `signal` is a property on
 the already-frozen `ConvertOptions`, not a new export. It goes 15 → 17

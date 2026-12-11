@@ -186,10 +186,11 @@ source_bracket_field
 
 reserved_ref
     (* `__sheet__[key]` — reserved sheet lookup. ADR-0011.
-     * The reserved sheet name MUST be one of the four declared
-     * dunder sheets: __config__, __inputs__, __lists__.
+     * The lookup name MUST be one of __config__, __inputs__, __lists__.
      * `__sources__` is a declaration sheet only and MUST NOT
-     * appear in a reserved_ref (xl3/sources/not-a-dictionary). *)
+     * appear in a reserved_ref (xl3/sources/not-a-dictionary).
+     * `__render__` also declares options only (ADR-0081); its use
+     * in a reserved_ref raises xl3/eval/unsupported-syntax. *)
     = reserved_sheet , "[" , key , "]" ;
 
 reserved_sheet

@@ -17,6 +17,7 @@ import { xtlError, isXtlError, type XtlErrorCode } from '../error-codes.js';
 // added — any addition or rename pushes the 0.9-rc target. See
 // ROADMAP.md "0.8.x — Sociological gates (in flight)".
 const EXPECTED_CODES: XtlErrorCode[] = [
+  'xl3/render/unknown-option',
   'xl3/formula/invalid-mode',
   'xl3/formula/unsupported-reference',
   'xl3/formula/unsupported-layout',

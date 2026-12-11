@@ -15,8 +15,8 @@ function makeTemplate(formula = 'B2*2') {
     ['source_sheet', 'Raw'],
     ['source_table', '1'],
     ['output_file_pattern', 'out.xlsx'],
-    ['formula_mode', 'adjust'],
   ]);
+  wb.addWorksheet('__render__', { state: 'hidden' }).addRow(['formula_mode', 'adjust']);
   const sheet = wb.addWorksheet('Report');
   sheet.addRows([
     ['Item', 'Amount', 'Double', 'Intersection', 'Row'],
@@ -69,7 +69,7 @@ await writeDeterministicXlsx(expected, join(regular, 'expected.xlsx'));
 await writeFile(
   join(regular, 'meta.yaml'),
   `description: "Opt-in A1 formula adjustment replicates relative references and grows footer ranges while preserving styles."
-spec_section: ADR-0081; evaluation.md "Template Configuration"
+spec_section: ADR-0081; evaluation.md "Render Options"
 spec_version: "0.1"
 tags: [adr-0081, formula, repeat, preservation, stage2]
 comparison_stage: 2

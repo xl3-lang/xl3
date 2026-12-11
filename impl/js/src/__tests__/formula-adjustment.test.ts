@@ -266,7 +266,7 @@ describe('opt-in formula adjustment (ADR-0081)', () => {
   it('keeps legacy formula text when the mode is omitted or preserve', async () => {
     for (const mode of [undefined, 'preserve'] as const) {
       const workbook = template('preserve');
-      if (!mode) workbook.getWorksheet('__config__')!.spliceRows(7, 1);
+      if (!mode) workbook.removeWorksheet(workbook.getWorksheet('__render__')!.id);
       const { sheet } = await render(workbook);
       expect(sheet.getCell('C4').formula).toBe('B2*2');
       expect(sheet.getCell('B5').formula).toBe('SUM(B2:B2)');
@@ -461,7 +461,7 @@ describe('opt-in formula adjustment (ADR-0081)', () => {
 
   it('rejects invalid modes instead of silently preserving formulas', async () => {
     const workbook = template();
-    workbook.getWorksheet('__config__')!.getCell('B7').value = 'adjsut';
+    workbook.getWorksheet('__render__')!.getCell('B1').value = 'adjsut';
     await expect(analyze(await bytes(workbook))).rejects.toMatchObject({
       code: 'xl3/formula/invalid-mode',
     });

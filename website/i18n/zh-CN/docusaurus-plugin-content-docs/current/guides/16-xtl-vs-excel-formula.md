@@ -7,11 +7,13 @@ pagination_label: '16 · XTL 函数与 Excel 公式对比'
 
 ## 启用公式引用调整（尚未发布）
 
-在模板的 `__config__` 工作表中添加以下行：
+在模板中添加 `__render__` 工作表，填写以下单元格。没有表头行：A 列是键，
+B 列是字面值。
 
-| key | value |
+| 单元格 | 值 |
 |---|---|
-| `formula_mode` | `adjust` |
+| A1 | `formula_mode` |
+| B1 | `adjust` |
 
 对于未分组的单个纵向块，`=B2*2` 会在重复行中变成 `=B3*2`、`=B4*2`。
 输出三条记录时，页脚的 `=SUM(B2:B2)` 也会扩展为 `=SUM(B2:B4)`。
@@ -30,15 +32,22 @@ pagination_label: '16 · XTL 函数与 Excel 公式对比'
 零记录块遵循 ADR-0080：静态工作表和无关公式会保留，删除块内的公式不输出。
 块下方的公式及指向保留单元格的引用会向上移动。直接引用已删除单元格，或
 范围端点落在已删除单元格上，都会引发 `xl3/formula/invalid-reference`。
-两个端点都保留的范围可以缩小。JS 支持此模式，自动选择引擎时也使用 JS；
-显式选择 WASM 会报错。
+两个端点都保留的范围可以缩小。只要有 `__render__`，即使为空或设为
+`preserve`，转换、预览和输入读取也使用 JS。自动选择使用 JS，显式选择
+WASM 会报错。
 
 省略此设置或使用 `preserve` 可保留原有行为。启用前请用模板副本验证。
 完整规则见 [ADR-0081](/spec/decisions/opt-in-formula-adjustment)。
 
-`formula_mode` 现为保留配置键。如果旧模板曾将其用作自定义变量，即使不启用
-调整，也必须在升级前重命名该行的键及其引用。`preserve`、`adjust` 之外的值
-现在会引发 `xl3/formula/invalid-mode`。
+省略工作表或选项时，默认值为 `preserve`。未知的非空键引发
+`xl3/render/unknown-option`，显式声明的空模式或无效模式引发
+`xl3/formula/invalid-mode`。`__render__` 会从输出中删除，也不是表达式字典。
+在单元格或输入元数据中读取 `__render__[...]` 会引发
+`xl3/eval/unsupported-syntax`。
+
+现有 `__config__.formula_mode` 仍是作者自定义值，不会选择公式模式或改变
+引擎选择。只有试用未发布的 PR #112 旧格式的模板，需要把渲染选项行从
+`__config__` 移到 `__render__`；现有自定义值仍保留在 `__config__` 中。
 
 ## 常见坑点 — 从这里开始
 

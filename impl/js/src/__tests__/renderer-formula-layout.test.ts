@@ -11,7 +11,7 @@ const records = [
 
 function template(mode: TemplateMeta['formula_mode']): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
-  if (mode) workbook.addWorksheet('__config__').addRow(['formula_mode', mode]);
+  if (mode) workbook.addWorksheet('__render__').addRow(['formula_mode', mode]);
   const sheet = workbook.addWorksheet('Report');
   sheet.getCell('A1').value = '{{ @block A3:C4 }}';
   sheet.getCell('A2').value = 'Header';
@@ -95,7 +95,7 @@ describe('explicit record geometry with native formulas (#169 / #112)', () => {
 
   it('includes a leading static row and a trailing styled row around the marker row', async () => {
     const workbook = new ExcelJS.Workbook();
-    workbook.addWorksheet('__config__').addRow(['formula_mode', 'adjust']);
+    workbook.addWorksheet('__render__').addRow(['formula_mode', 'adjust']);
     const templateSheet = workbook.addWorksheet('Report');
     templateSheet.getCell('A1').value = '{{ @block A3:C5 }}';
     templateSheet.getCell('A2').value = 'Header';

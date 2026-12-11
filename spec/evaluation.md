@@ -18,7 +18,7 @@ The template workbook defines the output workbook shape, template expressions, g
 
 ## Reserved Sheets
 
-xl3 defines four reserved sheet names. Any sheet whose name matches
+xl3 defines five reserved sheet names. Any sheet whose name matches
 the dunder-wrapped pattern `__<name>__` is reserved for engine use.
 Authors MUST NOT create sheets with that shape; everything else is
 template content.
@@ -29,11 +29,14 @@ template content.
 | `__inputs__` | Runtime input declarations (collection; see [Inputs](#inputs)) |
 | `__sources__` | Named external data source declarations (collection; see [External Data Sources](#external-data-sources), per ADR-0012) |
 | `__lists__` | Author-defined membership lists (collection; see [List Sheets](#list-sheets)) |
+| `__render__` | Template-controlled render options (declarations; see [Render Options](#render-options), per ADR-0081) |
 
 References to reserved-sheet contents from cell expressions use Excel
 structured-reference form `__sheet__[key]` — the same form used for
 multi-source columns in a future ADR. The legacy `_<name>` reference
 syntax is retired in this version.
+Declaration-only `__render__` has no expression lookup form;
+`__render__[...]` raises `xl3/eval/unsupported-syntax`.
 
 ## Template Configuration
 
@@ -48,7 +51,6 @@ defined values. Column A holds the key, column B holds the value.
 | `source_table` | Source table selector. The first selected row contains column names; rows below are data. | `1`, `A1:D`, `B5:H200` |
 | `output_file_pattern` | Output filename template | `{{ __config__[customer] }}_report.xlsx` |
 | `match_pattern` | Batch matching pattern | `Orders*` |
-| `formula_mode` | Formula reference policy; omitted means `preserve`. Opt-in `adjust` follows [ADR-0081](./decisions/0081-opt-in-formula-adjustment.md). | `adjust` |
 | any other key | Author-defined value | `title = Q2 Sales` |
 
 `source_table` is the only source table selector.
@@ -69,6 +71,30 @@ is unchanged. Reading an unknown key raises
 
 Templates that need *per-run* values use the `__inputs__` sheet
 instead (see [Inputs](#inputs)).
+
+## Render Options
+
+The optional `__render__` sheet declares rendering options. Column A holds
+the key and column B its literal value, starting at row 1 without a header.
+The only supported key is `formula_mode`: `preserve` keeps ADR-0046 behavior;
+`adjust` enables [ADR-0081](./decisions/0081-opt-in-formula-adjustment.md).
+An absent sheet or option, including an empty sheet, defaults to `preserve`.
+Keys and values are case-sensitive. A declared empty or invalid mode raises
+`xl3/formula/invalid-mode`; an unknown non-empty key raises
+`xl3/render/unknown-option`. Rows without a key are ignored.
+
+This sheet is removed from output workbooks. It is not an expression
+dictionary: `__render__[...]` is invalid in cells and input metadata
+(`xl3/eval/unsupported-syntax`). `__config__.formula_mode` remains an
+author-defined value and has no effect on rendering. Its existing reads and
+config/input name-collision rules are unchanged.
+
+`TemplateMeta.formula_mode` exposes the parsed setting. Supplying this
+optional property to `writeConfigSheet` writes it to hidden `__render__`;
+omitting the property leaves any existing `__render__` sheet untouched.
+Templates containing `__render__` require JS even when the sheet is empty or
+uses `preserve`: auto uses JS and explicit WASM fails. A legacy config value
+named `formula_mode` alone does not change backend selection.
 
 ## External Data Sources
 
