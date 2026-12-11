@@ -243,8 +243,8 @@ describe('normalizeTemplate', () => {
     expect(normalizeTemplate('{{ ROW() }}', cols)).toBe('{{ __ROW__ }}');
   });
 
-  it('rewrites TODAY() to the TODAY function token', () => {
-    expect(normalizeTemplate('{{ TODAY() }}', cols)).toBe('{{ TODAY }}');
+  it('keeps TODAY() distinct from a bare TODAY group key', () => {
+    expect(normalizeTemplate('{{ TODAY() }}', cols)).toBe('{{ TODAY() }}');
   });
 
   it('preserves non-template text outside {{ }} blocks', () => {

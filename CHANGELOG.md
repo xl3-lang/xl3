@@ -39,6 +39,35 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- **Unversioned WASM backends no longer change auto conversion results**
+  (#149). Unversioned WASM artifacts, including `xl3-wasm@0.2.1`, are
+  ineligible for acceleration: `auto` uses JS, explicit `wasm` rejects
+  them, and `getEngineInfo()` reports JS. Future backends must declare
+  the documented `xl3-source-output/1` compatibility profile.
+- **Source formula caches retain their types and falsy values** (#150,
+  #151). Date formatting no longer turns cached strings, Booleans, or
+  errors into invalid dates; cached `0` and `false` are read from both
+  header and data cells, including merged masters. Genuine missing
+  caches still raise `xl3/cell/formula-no-cache`.
+- **Group names cannot silently merge outputs** (#152, #180). Bare group
+  keys such as `SUM` or `TODAY` resolve as keys rather than function calls,
+  while bracketed file-group columns retain spaces and punctuation.
+- **Stacked blocks retain all records regardless of declaration order or
+  partial column overlap** (#166, #167). Downstream blocks and their
+  footers move together; independent side cells remain stationary.
+  Zero-row removal rejects collisions with stationary side cells instead
+  of overwriting them.
+  Grouped expansion also preserves merged footer values instead of
+  clearing them through a merge slave (#168).
+- **Computed results cannot serialize as NaN, Infinity, or an invalid
+  date** (#181). Nonfinite numbers follow the existing empty-value
+  contract. A representable average and ROUND result survive intermediate
+  overflow; an out-of-range date raises `xl3/eval/type-mismatch`.
+- **Conversion validates required source headers even when there are no
+  rows** (#189). Missing join, filter, sort, group, aggregate, and lookup
+  columns raise `xl3/source/unknown-column` instead of silently dropping
+  records or producing a zero total. Preview keeps its diagnostics policy.
+
 - Sparse footer and formatting-only rows retain their `outlineLevel` when
   rows are inserted or deleted, including after XLSX serialization (#171).
 - `IFS` rejects an odd number of authored arguments before evaluating

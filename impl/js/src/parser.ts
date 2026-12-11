@@ -1325,15 +1325,15 @@ function extractVarExpressions(s: string): string[] {
 }
 
 function extractGroupKeys(pattern: string): string[] {
-  return extractVarExpressions(pattern)
-    .map((expr) => {
-      const bracket = expr.match(/^\[([^\]\r\n]+)\]$/);
-      return bracket ? bracket[1].trim() : expr;
-    })
-    .filter(
-      (expr) =>
-        !expr.startsWith('.') && !expr.startsWith('_') && !/[ |+*/\-><=!&()[\],]/.test(expr),
-    );
+  return extractVarExpressions(pattern).flatMap((expr) => {
+    // A bracketed column name is opaque: punctuation inside it is not
+    // expression syntax. Only unbracketed keys use the bare-name rules.
+    const bracket = expr.match(/^\[([^\]\r\n]+)\]$/);
+    if (bracket) return [bracket[1]!.trim()];
+    return !expr.startsWith('.') && !expr.startsWith('_') && !/[ |+*/\-><=!&()[\],]/.test(expr)
+      ? [expr]
+      : [];
+  });
 }
 
 function deduplicateVars(vars: TemplateVariable[]): TemplateVariable[] {

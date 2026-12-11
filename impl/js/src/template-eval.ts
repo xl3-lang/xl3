@@ -163,10 +163,14 @@ export function evalExpression(normalized: string, ctx: Record<string, unknown>)
     return Array.isArray(rows) ? rows.length : 0;
   }
 
+  // Unlike a bare TODAY group key, the normalized zero-argument call
+  // keeps its parentheses. Other calls below have at least one argument.
+  if (trimmed === 'TODAY()') return functions.TODAY!();
+
   // Function call: funcName arg1 arg2 ...
   const parts = splitFunctionArgs(trimmed);
   const fn = getFunction(parts[0]);
-  if (parts.length >= 1 && fn) {
+  if (parts.length > 1 && fn) {
     // ADR-0060 (#133): the XLOOKUP fallback is evaluated only when no row
     // matches. Search without it first; an error inside the fallback must
     // not fail a lookup that found its row.
@@ -198,7 +202,7 @@ export function evalExpression(normalized: string, ctx: Record<string, unknown>)
   if (trimmed === 'TRUE' || trimmed === 'true' || trimmed === 'True') return true;
   if (trimmed === 'FALSE' || trimmed === 'false' || trimmed === 'False') return false;
 
-  if (ctx[trimmed] !== undefined) return ctx[trimmed];
+  if (Object.prototype.hasOwnProperty.call(ctx, trimmed)) return ctx[trimmed];
 
   // ADR-0028: literal-syntax constraints. Catch unary operator forms
   // and malformed literals that would otherwise fall through to bare
@@ -313,13 +317,16 @@ function resolveArg(arg: string, ctx: Record<string, unknown>): unknown {
   if (!isNaN(num) && arg === String(num)) return num;
 
   // ctx key without dot (for group keys passed as strings)
-  if (ctx[arg] !== undefined) return ctx[arg];
+  if (Object.prototype.hasOwnProperty.call(ctx, arg)) return ctx[arg];
 
   return arg;
 }
 
 function getFunction(name: string): ((...args: unknown[]) => unknown) | undefined {
-  return functions[name] ?? functions[name.toUpperCase()] ?? functions[name.toLowerCase()];
+  for (const key of [name, name.toUpperCase(), name.toLowerCase()]) {
+    if (Object.prototype.hasOwnProperty.call(functions, key)) return functions[key];
+  }
+  return undefined;
 }
 
 // Strip a redundant outer pair of parens, repeatedly. The outer pair is

@@ -25,6 +25,8 @@ import type { StyleManifest } from './manifest.js';
  *  we land in `xl3-rs/crates/xl3-wasm/src/lib.rs`. */
 interface WasmExports {
   default?: (init?: unknown) => Promise<unknown>;
+  /** Versioned correctness contract, independent of the package version. */
+  xl3Compatibility?: () => string;
   convert(
     template: Uint8Array,
     data: Uint8Array,
@@ -33,6 +35,35 @@ interface WasmExports {
   ): WasmOutputFile[];
   readTemplateInputs(template: Uint8Array): WasmInputSpec[];
   preview(template: Uint8Array, data: Uint8Array): WasmPreviewResult;
+}
+
+// Installing an older backend must not silently change successful outputs.
+// A backend may claim this profile only after passing the JS source/output
+// contract, including filtered aggregates and empty-output semantics. See
+// docs/wasm-compatibility.md. Unversioned artifacts (including 0.2.1) are
+// deliberately ineligible; a successful import is not a compatibility test.
+export const WASM_COMPATIBILITY_PROFILE = 'xl3-source-output/1';
+
+export function isWasmCompatible(engine: WasmExports): boolean {
+  try {
+    return (
+      typeof engine.convert === 'function' &&
+      typeof engine.preview === 'function' &&
+      typeof engine.readTemplateInputs === 'function' &&
+      typeof engine.xl3Compatibility === 'function' &&
+      engine.xl3Compatibility() === WASM_COMPATIBILITY_PROFILE
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function assertWasmCompatible(engine: WasmExports): void {
+  if (!isWasmCompatible(engine)) {
+    throw new Error(
+      `The installed xl3-wasm backend does not declare the required compatibility profile "${WASM_COMPATIBILITY_PROFILE}"; use engine: "js" or "auto". Unversioned backends, including xl3-wasm@0.2.1, are not supported.`,
+    );
+  }
 }
 
 interface WasmOutputFile {

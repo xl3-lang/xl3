@@ -755,7 +755,8 @@ function normalizeFunctionCall(name: string, args: string[], columns: Set<string
     return '__ROW__';
   }
   if (upper === 'TODAY' && args.length === 0) {
-    return 'TODAY';
+    // Keep the call distinct from a bare group key named TODAY.
+    return 'TODAY()';
   }
   if (upper === 'IF' && args.length === 3) {
     return `IF (${normalizeCondition(args[0], columns)}) ${normalizeValueArg(args[1], columns)} ${normalizeValueArg(args[2], columns)}`;

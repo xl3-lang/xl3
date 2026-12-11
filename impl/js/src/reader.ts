@@ -2,6 +2,8 @@ import ExcelJS from 'exceljs';
 import type { Row, SourceSpec, ValidationDiagnostic } from './types.js';
 import { isEmpty } from './functions.js';
 import { isXtlError, xtlError } from './error-codes.js';
+import { loadSourceWorkbook } from './source-workbook.js';
+import { normalizeFiniteValue } from './value-validity.js';
 
 export interface SourceData {
   sheetName: string;
@@ -34,8 +36,7 @@ export async function readSource(
   sheetPattern: string,
   options: SourceReadOptions = {},
 ): Promise<SourceData> {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await loadSourceWorkbook(buffer);
   return readSourceFromWorkbook(workbook, sheetPattern, options);
 }
 
@@ -48,8 +49,7 @@ export async function readAllSources(
   defaultOptions: SourceReadOptions,
   sources: SourceSpec[],
 ): Promise<Record<string, SourceData>> {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await loadSourceWorkbook(buffer);
 
   const out: Record<string, SourceData> = {};
   out['default'] = readSourceFromWorkbook(workbook, defaultSheetPattern, defaultOptions);
@@ -69,8 +69,7 @@ export async function readAllSourceSchemas(
   sources: SourceSpec[],
   validationOptions: SourceSchemaReadOptions = {},
 ): Promise<SourceSchemaReadResult> {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await loadSourceWorkbook(buffer);
 
   const diagnostics: ValidationDiagnostic[] = [];
   const schemas = new Map<string, SourceSchema>();
@@ -543,31 +542,7 @@ function headerTextCollecting(
 }
 
 function headerText(cell: ExcelJS.Cell): string {
-  const value = cell.value;
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'object' && 'richText' in value) {
-    return (value as { richText: { text: string }[] }).richText
-      .map((r) => r.text)
-      .join('')
-      .trim();
-  }
-  if (typeof value === 'object' && 'result' in value) {
-    const result = (value as { result: unknown }).result;
-    if (result === undefined && isFormulaValue(value)) {
-      throw xtlError(
-        'xl3/cell/formula-no-cache',
-        `Formula cell ${cell.address} has no cached result`,
-      );
-    }
-    return String(result ?? '').trim();
-  }
-  if (typeof value === 'object' && isFormulaValue(value)) {
-    throw xtlError(
-      'xl3/cell/formula-no-cache',
-      `Formula cell ${cell.address} has no cached result`,
-    );
-  }
-  return String(value).trim();
+  return String(parseCellValue(cell) ?? '').trim();
 }
 
 function decodeColumn(ref: string): number {
@@ -610,9 +585,11 @@ export function parseCellValue(cell: ExcelJS.Cell): unknown {
   }
 
   // Formula result
-  if (typeof v === 'object' && 'result' in v) {
-    const result = (v as { result: unknown }).result;
-    if (result === undefined && isFormulaValue(v)) {
+  if (typeof v === 'object' && isFormulaValue(v)) {
+    // ExcelJS's cell.value copy drops falsy cache values. The result accessor
+    // reads the model directly, preserving numeric zero and Boolean false.
+    const result = cell.master.result;
+    if (result === undefined) {
       throw xtlError(
         'xl3/cell/formula-no-cache',
         `Formula cell ${cell.address} has no cached result`,
@@ -623,17 +600,10 @@ export function parseCellValue(cell: ExcelJS.Cell): unknown {
     if (result && typeof result === 'object' && 'error' in result) {
       return '';
     }
-    return result;
+    return normalizeFiniteValue(result);
   }
 
-  if (typeof v === 'object' && isFormulaValue(v)) {
-    throw xtlError(
-      'xl3/cell/formula-no-cache',
-      `Formula cell ${cell.address} has no cached result`,
-    );
-  }
-
-  return v;
+  return normalizeFiniteValue(v);
 }
 
 function isFormulaValue(v: object): boolean {

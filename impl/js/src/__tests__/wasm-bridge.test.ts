@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { convert, preview, readTemplateInputs } from '../index.js';
-import { _resetWasmEngineCache, tryLoadWasmEngine } from '../wasm-bridge.js';
+import { _resetWasmEngineCache, isWasmCompatible, tryLoadWasmEngine } from '../wasm-bridge.js';
 
 // `xl3-wasm` is an OPTIONAL dependency (not in package.json), so this
 // suite cannot assume either way — it detects availability at load
@@ -10,13 +10,16 @@ import { _resetWasmEngineCache, tryLoadWasmEngine } from '../wasm-bridge.js';
 //     work — the bridge silently returns null; `engine: 'wasm'` fails
 //     fast with a recognisable message so hosts can surface the
 //     missing acceleration to the operator.
-//   - package installed (local dev with the xl3-rs artifact): the
-//     bridge loads it and the wasm positive path produces the same
+//   - unversioned package installed: auto uses JS; explicit WASM rejects
+//     the missing compatibility profile before invoking the backend.
+//   - compatible package installed: the positive path produces the same
 //     output shape as the JS path.
 // Before this split the missing-package suite ran unconditionally and
 // failed on any machine that had `xl3-wasm` installed for benching.
 
-const wasmAvailable = (await tryLoadWasmEngine()) !== null;
+const loadedEngine = await tryLoadWasmEngine();
+const wasmAvailable = loadedEngine !== null;
+const wasmCompatible = loadedEngine !== null && isWasmCompatible(loadedEngine);
 _resetWasmEngineCache();
 
 async function buildMinimalTemplate(): Promise<ArrayBuffer> {
@@ -106,7 +109,26 @@ describe.skipIf(wasmAvailable)('wasm bridge (without xl3-wasm installed)', () =>
   });
 });
 
-describe.runIf(wasmAvailable)('wasm bridge (with xl3-wasm installed)', () => {
+describe.runIf(wasmAvailable && !wasmCompatible)('wasm bridge (unversioned backend)', () => {
+  it('auto remains JS and explicit WASM reports incompatibility', async () => {
+    const template = await buildMinimalTemplate();
+    const data = await buildMinimalData();
+    const auto = await loadFirstSheet(await convert(template, data));
+    expect(auto.getCell('A2').value).toBe('Acme');
+    expect(auto.getCell('A3').value).toBe('Globex');
+    await expect(convert(template, data, { engine: 'wasm' })).rejects.toThrow(
+      /compatibility profile/,
+    );
+    await expect(preview(template, data, { engine: 'wasm' })).rejects.toThrow(
+      /compatibility profile/,
+    );
+    await expect(readTemplateInputs(template, { engine: 'wasm' })).rejects.toThrow(
+      /compatibility profile/,
+    );
+  });
+});
+
+describe.runIf(wasmCompatible)('wasm bridge (compatible xl3-wasm installed)', () => {
   afterEach(() => {
     _resetWasmEngineCache();
   });
