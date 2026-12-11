@@ -355,6 +355,87 @@ describe('Stage 1 compares worksheet names', () => {
   });
 });
 
+describe('Stage 1 sheet selection (#154)', () => {
+  async function compareSheets(
+    actual: (wb: ExcelJS.Workbook) => void,
+    expected: (wb: ExcelJS.Workbook) => void,
+  ) {
+    const root = await mkdtemp(join(tmpdir(), 'xl3-conformance-sheet-selection-'));
+    const dir = join(root, '001-sheet-selection');
+    try {
+      await mkdir(dir);
+      const book = async (build: (wb: ExcelJS.Workbook) => void, file: string) => {
+        const wb = new ExcelJS.Workbook();
+        build(wb);
+        await writeFile(join(dir, file), Buffer.from(await wb.xlsx.writeBuffer()));
+      };
+      await book((wb) => {
+        wb.addWorksheet('__config__').addRow(['output_file_pattern', 'out.xlsx']);
+        wb.addWorksheet('Anchor').getCell('A1').value = 'kept';
+        actual(wb);
+      }, 'template.xlsx');
+      await book((wb) => wb.addWorksheet('Data').addRows([['Value'], [1]]), 'data.xlsx');
+      await book((wb) => {
+        wb.addWorksheet('Anchor').getCell('A1').value = 'kept';
+        expected(wb);
+      }, 'expected.xlsx');
+      await writeFile(
+        join(dir, 'meta.yaml'),
+        'description: sheet selection\nspec_section: ADR-0011\nspec_version: "0.1"\ntags: [runner]\nverified_by: [hand]\n',
+      );
+      const report = await runConformance({ fixtureDir: root, engine: 'js' });
+      expect(report.results).toHaveLength(1);
+      return report.results[0]!;
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it.each(['Report', '_Report', '_config', '__Report'])(
+    'detects different cell values in the ordinary sheet %s',
+    async (name) => {
+      const result = await compareSheets(
+        (wb) => {
+          wb.addWorksheet(name).getCell('A1').value = 'actual';
+        },
+        (wb) => {
+          wb.addWorksheet(name).getCell('A1').value = 'expected';
+        },
+      );
+      expect(result.status).toBe('fail');
+      expect(result.diff).toContain(`${name}@1,1`);
+    },
+  );
+
+  it.each(['missing', 'unexpected'] as const)('detects a %s empty _Report sheet', async (kind) => {
+    const result = await compareSheets(
+      (wb) => {
+        if (kind === 'unexpected') wb.addWorksheet('_Report');
+      },
+      (wb) => {
+        if (kind === 'missing') wb.addWorksheet('_Report');
+      },
+    );
+    expect(result.status).toBe('fail');
+    expect(result.diff).toContain(`${kind} sheet: _Report`);
+  });
+
+  it('matches ordinary underscore sheets while ignoring the four reserved auxiliary sheets', async () => {
+    const result = await compareSheets(
+      (wb) => {
+        wb.addWorksheet('_Report').getCell('A1').value = 'same';
+      },
+      (wb) => {
+        wb.addWorksheet('_Report').getCell('A1').value = 'same';
+        for (const name of ['__config__', '__inputs__', '__sources__', '__lists__']) {
+          wb.addWorksheet(name).getCell('A1').value = 'auxiliary';
+        }
+      },
+    );
+    expect(result.status).toBe('pass');
+  });
+});
+
 // #92 — Stage 1 comparison must be kind-aware. runner-protocol.md:
 // "A text cell never equals a number, boolean, or date cell, even when
 // their display forms coincide" and "a runner that stringifies both sides

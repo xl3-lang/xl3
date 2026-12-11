@@ -42,6 +42,49 @@ describe('ExcelJsWorkbookDocument.spliceRowsPreservingMerges', () => {
     expect(merges(sheet)).toEqual(['A2:B2']);
   });
 
+  it.each([
+    { operation: 'insertion', deleteCount: 0, rows: [[], []], delta: 2 },
+    { operation: 'deletion', deleteCount: 2, rows: [], delta: -2 },
+  ])('preserves sparse row outlines through $operation and XLSX serialization', async (splice) => {
+    const wb = new ExcelJS.Workbook();
+    const template = wb.addWorksheet('R');
+    template.getCell('A1').value = 'Header';
+    template.getRow(1).outlineLevel = 1;
+    template.getCell('A2').value = 'Data';
+    template.getCell('A3').value = 'Data';
+    template.getCell('A10').value = 'Footer';
+    template.getRow(10).outlineLevel = 2;
+    template.getCell('A14').fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFFF0000' },
+    };
+    template.getRow(14).outlineLevel = 3;
+    // No cell values: this row is serialized because it has a height.
+    template.getRow(18).height = 24;
+    template.getRow(18).outlineLevel = 1;
+    const doc = await ExcelJsWorkbookDocument.fromTemplate(wb);
+    const sheet = doc.getWorksheet('R')!;
+
+    doc.spliceRowsPreservingMerges(sheet, 2, splice.deleteCount, splice.rows);
+
+    const output = new ExcelJS.Workbook();
+    const data = await doc.writeBuffer();
+    await output.xlsx.load(
+      data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
+    );
+    const rendered = output.getWorksheet('R')!;
+    expect(rendered.getRow(1).outlineLevel).toBe(1);
+    expect(rendered.getCell(`A${10 + splice.delta}`).value).toBe('Footer');
+    expect(rendered.getRow(10 + splice.delta).outlineLevel).toBe(2);
+    expect(rendered.getRow(14 + splice.delta).hasValues).toBe(false);
+    expect(rendered.getRow(14 + splice.delta).outlineLevel).toBe(3);
+    expect(rendered.getCell(`A${14 + splice.delta}`).fill).toEqual(template.getCell('A14').fill);
+    expect(rendered.getRow(18 + splice.delta).hasValues).toBe(false);
+    expect(rendered.getRow(18 + splice.delta).height).toBe(24);
+    expect(rendered.getRow(18 + splice.delta).outlineLevel).toBe(1);
+  });
+
   it('inserts blocks past the engine spread limit without overflowing', async () => {
     // Regression: 80k+ row blocks used to crash with "Maximum call stack
     // size exceeded" — `spliceRows(start, del, ...rows)` spreads the whole
