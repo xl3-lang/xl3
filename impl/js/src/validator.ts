@@ -1,9 +1,15 @@
 import type ExcelJS from 'exceljs';
 import { isDirectiveExpression } from './directive-parser.js';
+import { xtlError } from './error-codes.js';
 import { validateJsonSourceRows } from './json-source.js';
 import { normalizeTemplate } from './normalizer.js';
 import { parseTemplate } from './parser.js';
-import { readAllSourceSchemas, sourceTableHeaderRow, type SourceSchema } from './reader.js';
+import {
+  readAllSourceSchemas,
+  sourceTableHeaderRow,
+  type SourceData,
+  type SourceSchema,
+} from './reader.js';
 import type {
   DataBlock,
   InputContract,
@@ -104,6 +110,29 @@ function assertValidateDepth(options?: ValidateOptions): void {
   }
 }
 
+/** Validate the headers already loaded for conversion, before rendering can
+ * filter, join, or skip any rows. Empty row sets still have a schema.
+ * Preview remains diagnostics-only; the conversion entry points call this. */
+export function assertSourceColumns(
+  parsed: ParsedTemplate,
+  sources: Record<string, SourceData>,
+): void {
+  const built = buildInputContract(parsed, 'json');
+  const schemas = new Map<string, SourceSchema>(
+    Object.entries(sources).map(([name, source]) => [
+      name,
+      { sheetName: source.sheetName, headerRow: 1, headers: source.headers },
+    ]),
+  );
+  const missing = compareContractToSchemas(built.contract, schemas)[0];
+  if (missing) {
+    throw xtlError(
+      'xl3/source/unknown-column',
+      `Column "${missing.column}" does not exist in source "${missing.source}"`,
+    );
+  }
+}
+
 function buildReport(
   built: ContractBuildResult,
   schemas: Map<string, SourceSchema>,
@@ -160,11 +189,27 @@ function buildInputContract(
     requirements.get(source)!.add(trimmed);
   };
 
-  const requireMany = (source: string, columns: string[], location?: string) => {
-    for (const column of columns) requireColumn(source, column, location);
+  const requireGroupColumns = (pattern: string, keys: string[], location?: string) => {
+    for (const expr of extractVarExpressions(pattern)) {
+      const bracket = expr.match(/^\[([^\]\r\n]+)\]$/);
+      if (bracket) {
+        requireColumn('default', bracket[1]!, location);
+        continue;
+      }
+      // String, numeric, and Boolean literals render before group-key lookup.
+      // A bracketed [TRUE] or [123] above is still a real column reference.
+      const number = parseFloat(expr);
+      if (
+        /^"[^"]*"$/.test(expr) ||
+        (!Number.isNaN(number) && expr === String(number)) ||
+        ['TRUE', 'true', 'True', 'FALSE', 'false', 'False'].includes(expr)
+      )
+        continue;
+      if (keys.includes(expr)) requireColumn('default', expr, location);
+    }
   };
 
-  requireMany('default', parsed.fileGroupKeys);
+  requireGroupColumns(parsed.meta.output_file_pattern, parsed.fileGroupKeys, 'filename');
   for (const expr of extractVarExpressions(parsed.meta.output_file_pattern)) {
     collectExpressionRequirements(
       expr,
@@ -178,8 +223,15 @@ function buildInputContract(
   }
 
   for (const st of parsed.sheetTemplates) {
-    requireMany('default', st.groupKeys, `sheet:${st.originalName}`);
-    for (const block of st.blocks) collectBlockDirectiveRequirements(block, requireColumn);
+    requireGroupColumns(st.originalName, st.groupKeys, `sheet:${st.originalName}`);
+    if (st.blocks.length <= 1 && !st.blocks.some((block) => block.direction === 'right')) {
+      collectBlockDirectiveRequirements(
+        { source: st.blocks[0]?.source ?? 'default', directives: st.directives },
+        requireColumn,
+      );
+    } else {
+      for (const block of st.blocks) collectBlockDirectiveRequirements(block, requireColumn);
+    }
     collectWorksheetExpressionRequirements(parsed, st, requireColumn, diagnostics);
   }
 
@@ -192,7 +244,7 @@ function buildInputContract(
 }
 
 function collectBlockDirectiveRequirements(
-  block: DataBlock,
+  block: Pick<DataBlock, 'source' | 'directives'>,
   requireColumn: (source: string, column: string, location?: string) => void,
 ): void {
   for (const directive of block.directives) {
@@ -575,7 +627,27 @@ function templateCellText(value: ExcelJS.CellValue): string {
 }
 
 function maskStringLiterals(expr: string): string {
-  return expr.replace(/"[^"]*"/g, '""');
+  let masked = '';
+  let inString = false;
+  let inColumn = false;
+  for (const char of expr) {
+    // A bracketed column name is opaque, including any quote characters.
+    // Quotes only delimit string literals outside a column reference.
+    if (inColumn) {
+      masked += char;
+      if (char === ']') inColumn = false;
+    } else if (inString) {
+      if (char === '"') {
+        masked += char;
+        inString = false;
+      }
+    } else {
+      masked += char;
+      if (char === '[') inColumn = true;
+      else if (char === '"') inString = true;
+    }
+  }
+  return masked;
 }
 
 function dedupeDiagnostics(diagnostics: ValidationDiagnostic[]): ValidationDiagnostic[] {

@@ -72,6 +72,7 @@ try {
       '--no-package-lock',
       tarball,
       '@types/node@^24.0.0',
+      'xl3-wasm@0.2.1',
     ],
     consumer,
   );
@@ -143,6 +144,18 @@ console.log(JSON.stringify({ version: VERSION, filename: outputs[0].filename, by
   assert.equal(result.version, manifest.version, 'installed VERSION differs from package.json');
   assert.equal(result.filename, 'output.xlsx');
   assert.ok(result.bytes > 1000, 'installed package produced an implausibly small workbook');
+
+  await writeFile(
+    join(consumer, 'wasm-contract.mjs'),
+    await readFile(join(HERE, 'wasm-package-contract.mjs')),
+  );
+  console.log(
+    run(
+      process.execPath,
+      ['wasm-contract.mjs', join(REPO, 'conformance', 'fixtures')],
+      consumer,
+    ).trim(),
+  );
 
   console.log(
     `PASS npm package ${packed.filename} installs, type-checks, imports, and exports .xlsx`,

@@ -1,5 +1,6 @@
 import type { Row } from './types.js';
 import { xtlError } from './error-codes.js';
+import { normalizeFiniteValue } from './value-validity.js';
 
 // ADR-0025: marker for an Excel-style error cell value produced by
 // xl3 (currently only `#DIV/0!` from division by zero). The renderer
@@ -85,7 +86,7 @@ export function canonicalString(v: unknown): string {
     return String(v);
   }
   if (typeof v === 'string') return v;
-  if (v instanceof Date) return canonicalDateString(v);
+  if (v instanceof Date) return canonicalDateString(normalizeFiniteValue(v) as Date);
   // ADR-0025: error cell marker stringifies to its Excel error code.
   if (isErrorCellMarker(v)) return v.__xl3_error__;
   // ADR-0039: HYPERLINK marker stringifies to its visible label so that
@@ -232,7 +233,7 @@ function getOrBuildLookupIndex(rows: Row[], col: string): EqualityIndex {
 // every row, so this matches the source's full header set).
 function assertField(rows: Row[], field: string, sourceHint?: string): void {
   if (rows.length === 0) return;
-  if (field in rows[0]!) return;
+  if (Object.prototype.hasOwnProperty.call(rows[0], field)) return;
   const where = sourceHint ? ` of source "${sourceHint}"` : '';
   throw xtlError('xl3/source/unknown-column', `Column "${field}"${where} does not exist`);
 }
@@ -254,7 +255,7 @@ function toComparableNumber(v: unknown): number {
 }
 
 function toDate(v: unknown): Date | null {
-  if (v instanceof Date) return v;
+  if (v instanceof Date) return normalizeFiniteValue(v) as Date;
   if (typeof v === 'number') {
     // Excel serial number (days since 1900-01-01, with the 1900 leap year bug).
     // ADR-0017: store at UTC midnight so formatting via UTC accessors
@@ -334,9 +335,9 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
   // ADR-0023: arithmetic operators require both operands to coerce
   // to a finite number. Failure is `xl3/eval/operand-coercion`.
   // Empty values coerce to 0 (Excel-compatible).
-  add: (a, b) => toNumberOrThrow(a, '+') + toNumberOrThrow(b, '+'),
-  sub: (a, b) => toNumberOrThrow(a, '-') - toNumberOrThrow(b, '-'),
-  mul: (a, b) => toNumberOrThrow(a, '*') * toNumberOrThrow(b, '*'),
+  add: (a, b) => normalizeFiniteValue(toNumberOrThrow(a, '+') + toNumberOrThrow(b, '+')),
+  sub: (a, b) => normalizeFiniteValue(toNumberOrThrow(a, '-') - toNumberOrThrow(b, '-')),
+  mul: (a, b) => normalizeFiniteValue(toNumberOrThrow(a, '*') * toNumberOrThrow(b, '*')),
   div: (a, b) => {
     const d = toNumberOrThrow(b, '/');
     // ADR-0025: division by zero produces an Excel-style #DIV/0!
@@ -346,7 +347,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     // cell value. canonicalString returns "#DIV/0!" so the marker
     // also flows through `&` and other contexts as a readable string.
     if (d === 0) return DIV_ZERO_ERROR;
-    return toNumberOrThrow(a, '/') / d;
+    return normalizeFiniteValue(toNumberOrThrow(a, '/') / d);
   },
   concat: (...parts) => parts.map((p) => canonicalString(p)).join(''),
 
@@ -367,7 +368,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (!Array.isArray(arr)) return 0;
     const f = field as string;
     assertField(arr, f);
-    return arr.reduce((sum, row) => sum + toNumber(row[f]), 0);
+    return normalizeFiniteValue(arr.reduce((sum, row) => sum + toNumber(row[f]), 0));
   },
 
   avgRows: (rows, field) => {
@@ -376,7 +377,13 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     const f = field as string;
     assertField(arr, f);
     if (arr.length === 0) return 0;
-    return arr.reduce((sum, row) => sum + toNumber(row[f]), 0) / arr.length;
+    const sum = arr.reduce((total, row) => total + toNumber(row[f]), 0);
+    if (Number.isFinite(sum)) return sum / arr.length;
+    // Retain the normal path's rounding. If only its intermediate sum
+    // overflows, average scaled values so a representable mean survives.
+    const scale = arr.reduce((max, row) => Math.max(max, Math.abs(toNumber(row[f]))), 0);
+    const scaledSum = arr.reduce((total, row) => total + toNumber(row[f]) / scale, 0);
+    return normalizeFiniteValue((scaledSum / arr.length) * scale);
   },
 
   minRows: (rows, field) => {
@@ -384,7 +391,9 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (!Array.isArray(arr) || arr.length === 0) return 0;
     const f = field as string;
     assertField(arr, f);
-    return arr.reduce((min, row) => Math.min(min, toNumber(row[f])), Infinity);
+    return normalizeFiniteValue(
+      arr.reduce((min, row) => Math.min(min, toNumber(row[f])), Infinity),
+    );
   },
 
   maxRows: (rows, field) => {
@@ -392,7 +401,9 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (!Array.isArray(arr) || arr.length === 0) return 0;
     const f = field as string;
     assertField(arr, f);
-    return arr.reduce((max, row) => Math.max(max, toNumber(row[f])), -Infinity);
+    return normalizeFiniteValue(
+      arr.reduce((max, row) => Math.max(max, toNumber(row[f])), -Infinity),
+    );
   },
 
   countRows: (rows, field) => {
@@ -442,12 +453,18 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     // JS Math.round is half-to-+Infinity, so it cannot be used for negative .5 cases.
     const n = toNumber(v);
     const p = Math.pow(10, toNumber(places));
+    if (!Number.isFinite(n)) return '';
+    if (p === Infinity) return n;
+    if (p === 0) return 0;
     const scaled = n * p;
+    // At this magnitude the requested decimal places are finer than the
+    // number's own precision, so scaling cannot change the rounded value.
+    if (!Number.isFinite(scaled)) return n;
     const rounded = scaled >= 0 ? Math.floor(scaled + 0.5) : -Math.floor(-scaled + 0.5);
-    return rounded / p;
+    return normalizeFiniteValue(rounded / p);
   },
 
-  ABS: (v) => Math.abs(toNumber(v)),
+  ABS: (v) => normalizeFiniteValue(Math.abs(toNumber(v))),
 
   TEXT: (v, fmt) => {
     const f = String(fmt);
@@ -500,7 +517,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
         `EOMONTH() expected an integer month offset, got: ${describeOperand(months)}`,
       );
     // Day 0 of (target month + 1) = last day of target month.
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m + 1, 0));
+    return normalizeFiniteValue(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m + 1, 0)));
   },
   EDATE: (date, months) => {
     const d = toDate(date);
@@ -520,7 +537,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     const dd = d.getUTCDate();
     // Clamp to last day of target month if dd exceeds the month length.
     const lastDay = new Date(Date.UTC(y, mm + 1, 0)).getUTCDate();
-    return new Date(Date.UTC(y, mm, Math.min(dd, lastDay)));
+    return normalizeFiniteValue(new Date(Date.UTC(y, mm, Math.min(dd, lastDay))));
   },
   DATEDIF: (start, end, unit) => {
     const s = toDate(start);
@@ -635,7 +652,9 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (yi < 0) {
       throw xtlError('xl3/eval/type-mismatch', `DATE() year must be non-negative; got ${yi}`);
     }
-    return new Date(Date.UTC(Math.trunc(yi), Math.trunc(mi) - 1, Math.trunc(di)));
+    return normalizeFiniteValue(
+      new Date(Date.UTC(Math.trunc(yi), Math.trunc(mi) - 1, Math.trunc(di))),
+    );
   },
 
   HYPERLINK: (url, label) => {

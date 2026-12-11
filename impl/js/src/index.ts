@@ -69,12 +69,15 @@ export { validateSource, validateSourceJson } from './validator.js';
 export { xtlError, isXtlError } from './error-codes.js';
 export type { XtlError, XtlErrorCode } from './error-codes.js';
 import { xtlError } from './error-codes.js';
+import { assertSourceColumns } from './validator.js';
 import { throwIfAborted } from './abort.js';
 import {
   tryLoadWasmEngine,
   wasmConvert,
   wasmPreview,
   wasmReadTemplateInputs,
+  assertWasmCompatible,
+  isWasmCompatible,
 } from './wasm-bridge.js';
 import { extractManifest } from './manifest.js';
 
@@ -153,6 +156,9 @@ async function renderPreparedConversion(
   prepared: PreparedConversion,
   signal?: AbortSignal,
 ): Promise<OutputFile[]> {
+  // Validate against declared headers even when no records/files survive.
+  // Preview retains its existing diagnostics-only contract.
+  assertSourceColumns(prepared.parsed, prepared.sources);
   const files: OutputFile[] = [];
   // ADR-0031: detect filename collisions across file groups before
   // rendering any of them. Two distinct group keys that sanitize to
@@ -327,6 +333,7 @@ export async function convert(
         // fallback) rather than reorganising the call sites.
         const parsed = await parseTemplate(templateBuffer);
         assertWasmSupportsTemplate(parsed);
+        assertWasmCompatible(engine);
         const manifest = extractManifest(parsed.workbook);
         // wasmConvert is synchronous, so a throw from it still lands in
         // the catch below and 'auto' still falls back to the JS path.
@@ -386,6 +393,7 @@ export async function preview(
         'engine: "wasm" requested but the optional `xl3-wasm` dependency could not be loaded',
       );
     }
+    assertWasmCompatible(engine);
     const partial = wasmPreview(engine, templateBuffer, sourceBuffer);
     const inputs = wasmReadTemplateInputs(engine, templateBuffer);
     throwIfAborted(options?.signal);
@@ -506,6 +514,7 @@ export async function readTemplateInputs(
       try {
         parsed = await parseTemplate(templateBuffer);
         assertWasmSupportsTemplate(parsed);
+        assertWasmCompatible(engine);
         return wasmReadTemplateInputs(engine, templateBuffer);
       } catch (e) {
         if (engineMode === 'wasm') throw e;
@@ -563,13 +572,13 @@ export async function analyzeModel(templateBuffer: ArrayBuffer): Promise<Templat
 
 /**
  * Report which engine build is loaded — the package version plus the
- * backend an `engine: 'auto'` call resolves to (xl3#103).
+ * backend eligible for an `engine: 'auto'` conversion (xl3#103).
  *
  * Async because the backend answer is: `xl3-wasm` is an optional
  * dependency resolved with a runtime `import()`, so whether it is there
- * cannot be known synchronously. The probe is cached and idempotent, so
- * the first call pays for it and later calls are free — and a conversion
- * with the default `engine: 'auto'` would have paid the same cost anyway.
+ * cannot be known synchronously. Loading is cached; the compatibility
+ * profile is checked before reporting a WASM backend. A default
+ * `engine: 'auto'` conversion makes the same check.
  *
  * For the version alone, the `VERSION` export is synchronous and does
  * not touch the wasm path.
@@ -584,7 +593,7 @@ export async function analyzeModel(templateBuffer: ArrayBuffer): Promise<Templat
  */
 export async function getEngineInfo(): Promise<EngineInfo> {
   const engine = await tryLoadWasmEngine();
-  return { version: VERSION, backend: engine ? 'wasm' : 'js' };
+  return { version: VERSION, backend: engine && isWasmCompatible(engine) ? 'wasm' : 'js' };
 }
 
 /**

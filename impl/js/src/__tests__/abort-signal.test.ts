@@ -25,7 +25,7 @@ const data = () => toAB(join(FAN_OUT, 'data.xlsx'));
 
 const SOURCE_JSON: Xl3SourceJson = {
   version: 'xl3-source-json/0.1',
-  sources: { default: { headers: ['City', 'Customer', 'Amount'], rows: [['Seoul', 'Acme', 1]] } },
+  sources: { default: { headers: ['Region', 'Customer', 'Amount'], rows: [['Seoul', 'Acme', 1]] } },
 };
 
 async function expectCancelled(run: () => Promise<unknown>): Promise<void> {
