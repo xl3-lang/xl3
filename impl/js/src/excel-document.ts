@@ -213,11 +213,13 @@ function saveOutlineLevelsFromRow(
   fromRow: number,
 ): Array<[number, number]> {
   const result: Array<[number, number]> = [];
-  const lastRow = sheet.actualRowCount;
+  // actualRowCount counts value-bearing rows, not the last row index.
+  // Include sparse/style-only rows without allocating rows for the gaps.
+  const lastRow = sheet.rowCount;
   for (let r = fromRow; r <= lastRow; r++) {
-    const row = sheet.getRow(r);
-    if (row.outlineLevel && row.outlineLevel > 0) {
-      result.push([r, row.outlineLevel]);
+    const level = sheet.findRow(r)?.outlineLevel;
+    if (level !== undefined && level > 0) {
+      result.push([r, level]);
     }
   }
   return result;

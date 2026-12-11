@@ -36,6 +36,14 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- Sparse footer and formatting-only rows retain their `outlineLevel` when
+  rows are inserted or deleted, including after XLSX serialization (#171).
+- `IFS` rejects an odd number of authored arguments before evaluating
+  operands, regardless of whitespace around a comparison operator (#194).
+- Stage 1 conformance checks ordinary underscore-prefixed sheets such as
+  `_Report` for changed values and missing or unexpected sheets. Only the
+  four reserved auxiliary sheets are excluded (#154).
+
 - **An aggregate inside another function or an arithmetic expression now
   returns the aggregate** (#128). `{{ ROUND(SUM([Amount]), 2) }}` and
   `{{ TEXT(SUM([Amount]), "0.00") }}` rendered `0`, with no error, and the

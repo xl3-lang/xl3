@@ -307,6 +307,41 @@ describe('#137 COUNT argument shape', () => {
   });
 });
 
+describe('#194 IFS argument pairs', () => {
+  it.each([
+    'IFS([Amount]>0, 7, 8)',
+    'IFS([Amount] >0, 7, 8)',
+    'IFS([Amount]> 0, 7, 8)',
+    'IFS([Amount] > 0, 7, 8)',
+    'iFs([Amount]> 0, 7, 8)',
+  ])('%s rejects the authored odd argument count', async (expr) => {
+    await expect(renderCell(expr)).rejects.toMatchObject({
+      code: 'xl3/eval/arity-mismatch',
+      message: expect.stringContaining('got 3'),
+    });
+  });
+
+  it.each([
+    'IFS(1, 7, __config__[missing])',
+    'IFS(1, 7, SUM("Amount"))',
+    'ROUND(IFS(1, 7, __config__[missing]), 0)',
+    'IFS(1, 7, 0, 8, __config__[missing])',
+  ])('%s checks pairs before processing operands', async (expr) => {
+    expect(await errorCode(renderCell(expr))).toBe('xl3/eval/arity-mismatch');
+  });
+
+  it.each([
+    ['IFS([Amount]>0, 7)', [7, 7]],
+    ['IFS([Amount] >0, 7)', [7, 7]],
+    ['IFS([Amount]> 0, 7)', [7, 7]],
+    ['IFS([Amount] > 0, 7)', [7, 7]],
+    ['IFS([Amount]> 1, 7, [Amount] >0, 8)', [8, 7]],
+    ['iFs([Amount] > 1, 7, [Amount] > 0, 8)', [8, 7]],
+  ])('%s keeps complete condition/value pairs', async (expr, expected) => {
+    expect(await renderCell(expr)).toEqual(expected);
+  });
+});
+
 describe('parentheses and brackets inside names and literals, nested', () => {
   const data = {
     headers: ['Name', 'Amount', 'Amt (KRW', '2) Qty'],
