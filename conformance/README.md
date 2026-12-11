@@ -78,7 +78,9 @@ outputs.
 
 ## Fixture Catalog
 
-The XTL 0.1 bootstrap corpus currently contains these fixtures:
+The XTL 0.1 corpus contains **181 fixtures**. The generated
+[dashboard](./DASHBOARD.md) lists every fixture and its reported result;
+selected fixture contracts are catalogued below.
 
 | ID | Fixture | Contract |
 |---|---|---|
@@ -172,6 +174,16 @@ The XTL 0.1 bootstrap corpus currently contains these fixtures:
 | 088 | `date-comparison-equality` | Date values compare via canonical string form against a string filter value per ADR-0017. |
 | 089 | `error-sentinel-empty` | Excel error cells (`#N/A`, `#VALUE!`, …) read as empty per ADR-0017. |
 | 090 | `percentage-numeric-flow` | Percentage-formatted cells flow as their underlying Number per ADR-0017 (50% → 0.5). |
+
+### Opt-in formula adjustment
+
+| ID | Fixture | Contract |
+|---|---|---|
+| 182 | `formula-reference-adjustment` | ADR-0081 adjusts repeated A1 references and footer ranges, preserves styles, and requests recalculation; verified at Stage 2. |
+| 183 | `formula-sheet-reference-rejected` | ADR-0081 rejects explicit sheet references rather than retaining unsafe coordinates. |
+
+Fixture 181 is reserved for the numFmt fallback work in PR #121 and is not
+part of this corpus yet. Fixture IDs are not the fixture count.
 
 ## Status
 

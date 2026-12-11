@@ -1,6 +1,58 @@
 # 16 · XTL function vs Excel formula
 
+## Opt in to formula reference adjustment (unreleased)
+
+Add a `__render__` sheet to the template and fill these cells. There is no
+header row: column A contains keys and column B literal values.
+
+| Cell | Value |
+|---|---|
+| A1 | `formula_mode` |
+| B1 | `adjust` |
+
+For a single vertical, ungrouped data block, `=B2*2` now becomes
+`=B3*2`, `=B4*2`, etc. in repeated rows. A footer `=SUM(B2:B2)`
+becomes `=SUM(B2:B4)` for three records. `$B$2` stays fixed during
+copying, while references to cells below the block follow structural
+insertion even if they use `$`. Whole-column references are unchanged.
+
+This also handles multi-row records, directive-row deletion and shared
+formulas. Styles remain in the workbook. Cached formula results are cleared
+and Excel is requested to recalculate on open; readers that do not calculate
+formulas will not receive precomputed results from xl3.
+
+The first version rejects multiple/horizontal/grouped blocks on a sheet
+containing formulas, explicit sheet references, defined names, structured
+references, whole-row ranges, array/spill formulas, INDIRECT and OFFSET.
+Partial multi-row record ranges and ranges crossing stationary side columns
+are also rejected.
+Errors identify the template sheet and cell where applicable. Empty blocks
+follow ADR-0080: static sheets and unrelated formulas remain, while formulas
+inside the deleted block emit no copies. Formulas and surviving references
+below the block move upward. A reference to a deleted cell, including a
+range endpoint, raises `xl3/formula/invalid-reference`; ranges whose endpoints
+survive can shrink. Any template containing `__render__` uses JS, including
+an empty sheet or `preserve`: automatic backend selection uses JS and
+explicit WASM fails for conversion, preview and input discovery.
+
+Leave the setting absent, or use `preserve`, for the existing behavior
+described below. Test a copy of an existing template before enabling
+adjustment. Full rules: [ADR-0081](../../spec/decisions/0081-opt-in-formula-adjustment.md).
+
+An absent sheet or option defaults to `preserve`. An unknown non-empty key
+raises `xl3/render/unknown-option`; a declared empty or invalid mode raises
+`xl3/formula/invalid-mode`. `__render__` is removed from the output and is
+not an expression dictionary: `__render__[...]` raises
+`xl3/eval/unsupported-syntax` in cells and input metadata.
+
+Existing `__config__.formula_mode` author values keep their meaning and do
+not select a mode or change backend selection. Only templates testing the
+earlier, unreleased PR #112 format need to move the rendering-option row
+from `__config__` to `__render__`; existing author values stay where they are.
+
 ## Common gotchas — start here
+
+The formula-preservation examples below describe the default `preserve` mode.
 
 You probably arrived here because something didn't work the way
 you expected. The most likely cases:
@@ -89,8 +141,9 @@ Four caveats that make this production-safe:
 Same root cause — xl3 doesn't rewrite range references. Two
 options:
 
-- **Whole-column reference** in the footer: `=SUM(B:B)` (or use
-  a `@filter` upstream to keep only data rows).
+- **Whole-column reference in a different column**: `=SUM(B:B)` in C,
+  provided column B contains only values intended for that total. Putting
+  this formula in column B includes itself and creates a circular reference.
 - **XTL aggregate**: put `{{ SUM([Amount]) }}` in the footer cell.
   This computes at render time and writes the number.
 

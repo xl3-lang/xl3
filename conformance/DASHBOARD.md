@@ -1,10 +1,10 @@
 # Conformance dashboard
 
-_Generated 2026-08-30T08:42:16.634Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
+_Generated 2026-12-11T01:28:26.038Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
 
 ## Reference implementation
 
-**xl3-js** 0.13.0 — 171/171 pass (100.0%); 0 fail, 0 error, 0 skip
+**xl3-js** 1.0.0-rc.3 — 181/181 pass (100.0%); 0 fail, 0 error, 0 skip
 
 ## External implementations
 
@@ -27,8 +27,8 @@ _Generated 2026-08-30T08:42:16.634Z by `conformance/scripts/dashboard.mjs`. Do n
 | ADR-0011 | 2 | 2 | 0 | 0 | 0 |
 | ADR-0012 | 7 | 7 | 0 | 0 | 0 |
 | ADR-0013 | 5 | 5 | 0 | 0 | 0 |
-| ADR-0014 | 4 | 4 | 0 | 0 | 0 |
-| ADR-0016 | 4 | 4 | 0 | 0 | 0 |
+| ADR-0014 | 6 | 6 | 0 | 0 | 0 |
+| ADR-0016 | 6 | 6 | 0 | 0 | 0 |
 | ADR-0017 | 4 | 4 | 0 | 0 | 0 |
 | ADR-0019 | 1 | 1 | 0 | 0 | 0 |
 | ADR-0021 | 2 | 2 | 0 | 0 | 0 |
@@ -55,13 +55,15 @@ _Generated 2026-08-30T08:42:16.634Z by `conformance/scripts/dashboard.mjs`. Do n
 | ADR-0047 | 1 | 1 | 0 | 0 | 0 |
 | ADR-0050 | 3 | 3 | 0 | 0 | 0 |
 | ADR-0058 | 1 | 1 | 0 | 0 | 0 |
-| ADR-0066 | 8 | 8 | 0 | 0 | 0 |
+| ADR-0066 | 9 | 9 | 0 | 0 | 0 |
 | ADR-0067 | 4 | 4 | 0 | 0 | 0 |
 | ADR-0068 | 5 | 5 | 0 | 0 | 0 |
 | ADR-0069 | 4 | 4 | 0 | 0 | 0 |
 | ADR-0073 | 2 | 2 | 0 | 0 | 0 |
 | ADR-0074 | 1 | 1 | 0 | 0 | 0 |
-| *(no ADR)* | 49 | 49 | 0 | 0 | 0 |
+| ADR-0080 | 6 | 6 | 0 | 0 | 0 |
+| ADR-0081 | 2 | 2 | 0 | 0 | 0 |
+| *(no ADR)* | 48 | 48 | 0 | 0 | 0 |
 
 ## Per-fixture status
 
@@ -238,6 +240,16 @@ _Generated 2026-08-30T08:42:16.634Z by `conformance/scripts/dashboard.mjs`. Do n
 | 170-data-loss-numfmt-preserved-across-expansion | pass | — | — |
 | 171-cf-dv-range-extension | pass | — | — |
 | 172-outline-level-preservation | pass | — | — |
+| 173-group-key-tuple-identity | pass | — | — |
+| 174-join-before-top | pass | — | — |
+| 175-empty-block-static-sheet-kept | pass | — | — |
+| 176-empty-group-sheet-filter-omitted | pass | — | — |
+| 177-empty-group-sheet-join-omitted | pass | — | — |
+| 178-empty-file-skipped | pass | — | — |
+| 179-all-sheets-empty-no-file | pass | — | — |
+| 180-sheet-group-per-template | pass | — | — |
+| 182-formula-reference-adjustment | pass | — | — |
+| 183-formula-sheet-reference-rejected | pass | — | — |
 
 ## How to add a port
 

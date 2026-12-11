@@ -742,8 +742,8 @@ function Standard() {
               // minus ADR-0018 (a reserved gap placeholder, not a decision),
               // and the corpus size in conformance/DASHBOARD.md. Refresh both
               // on every release cut.
-              adrCount: <strong>80 ADRs</strong>,
-              fixtureCount: <strong>179 conformance fixtures</strong>,
+              adrCount: <strong>81 ADRs</strong>,
+              fixtureCount: <strong>181 conformance fixtures</strong>,
               npmLink: <a href="https://www.npmjs.com/package/@xl3-lang/xl3">@xl3-lang/xl3</a>,
               portersGuideLink: (
                 <Link to="/porters-guide">

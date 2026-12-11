@@ -61,9 +61,9 @@ Directives modify the surrounding data block. The XTL 0.1 set:
 (See language.md "Directives".)
 
 **Dunder (sheet).** A reserved sheet whose name matches the pattern
-`^__[a-z]+__$` — i.e., wrapped in double underscores. The four
+`^__[a-z]+__$` — i.e., wrapped in double underscores. The five
 declared dunder sheets are `__config__`, `__inputs__`, `__sources__`,
-`__lists__`. Author-created sheets matching the pattern are rejected
+`__lists__`, `__render__`. Undeclared sheets matching the pattern are rejected
 at parse time. (See ADR-0011.)
 
 ## E
@@ -139,10 +139,9 @@ through `JoinedSource[Column]` references.
 ## R
 
 **Reserved sheet.** One of `__config__`, `__inputs__`, `__sources__`,
-`__lists__`. Their names and behaviors are defined by ADR-0011.
-Author-created sheets matching the dunder pattern are reserved (and
-rejected) regardless of whether they match one of the four declared
-names. Reserved sheets do not appear in output workbooks.
+`__lists__`, `__render__`. Their names and behaviors are defined by ADR-0011
+and ADR-0081. Undeclared sheets matching the dunder pattern are reserved and
+rejected. Reserved sheets do not appear in output workbooks.
 
 **Reserved-sheet reference.** A template expression of the form
 `__sheet__[key]` that looks up `key` inside a reserved sheet's
@@ -150,6 +149,8 @@ key-value table. Valid for `__config__`, `__inputs__`, and
 `__lists__`; the form `__sources__[name]` is an error
 (`xl3/sources/not-a-dictionary`) because `__sources__` is a
 declaration sheet, not a value dictionary.
+`__render__[...]` also has no lookup meaning and raises
+`xl3/eval/unsupported-syntax`; render options are declarations only.
 
 ## S
 

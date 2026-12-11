@@ -1,0 +1,6 @@
+description: "Adjustment mode rejects explicit sheet references instead of silently retaining stale coordinates."
+spec_section: ADR-0081
+spec_version: "0.1"
+tags: [adr-0081, formula, validation]
+verified_by: [hand, spec-derivation]
+expected_error: "Only unqualified A1 references are supported"

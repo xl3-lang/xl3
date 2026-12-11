@@ -3,7 +3,7 @@
 > xl3 is an open-source declarative Excel template engine. It is not a workbook API: the layout and transformation rules live in an ordinary `.xlsx` template, and `convertJson(template, sourceObject)` binds application-owned data to produce deterministic `.xlsx` output. The reference implementation is published on npm as `@xl3-lang/xl3`.
 
 Version: 1.0.0-rc.3 (release candidate). Final 1.0 earliest target: November 28, 2026.
-Spec: 80 ADRs, 179 conformance fixtures, MIT license.
+Spec: 81 ADRs, 181 conformance fixtures, MIT license.
 Repository: https://github.com/xl3-lang/xl3
 Website: https://xl3.io
 
@@ -302,6 +302,11 @@ Two `@block` rectangles on the same sheet MUST NOT overlap.
 | `xl3/block/overlap` | Two `@block` rectangles overlap on the same sheet |
 | `xl3/block/empty-table` | `@block` rectangle contains no `{{ ... }}` marker cells |
 | `xl3/cell/numfmt-coercion` | Source-side Excel error sentinel in a number/date-format single-expression cell |
+| `xl3/formula/invalid-mode` | `__render__.formula_mode` is not `preserve` or `adjust` |
+| `xl3/render/unknown-option` | `__render__` contains an unknown non-empty option key |
+| `xl3/formula/unsupported-reference` | A native formula uses syntax outside adjustment mode's supported A1 subset |
+| `xl3/formula/unsupported-layout` | A formula-bearing sheet uses a layout outside adjustment mode's single vertical, ungrouped block scope |
+| `xl3/formula/invalid-reference` | An adjusted reference targets a deleted cell, exceeds Excel bounds, or directly depends on its own value |
 
 ---
 
@@ -324,6 +329,7 @@ and produces one or more `.xlsx` output files.
 | `__inputs__` | Runtime input declarations |
 | `__sources__` | Named external data source declarations |
 | `__lists__` | Author-defined membership lists |
+| `__render__` | Template-controlled render-option declarations (ADR-0081) |
 
 Reserved sheets do not appear in output workbooks. Authors MUST NOT create sheets matching the pattern `^__[a-z]+__$`.
 
@@ -332,6 +338,7 @@ References to reserved-sheet contents use the form `__sheet__[key]`:
 - `__inputs__[name]` — reads a runtime input value
 - `__lists__[name]` — reads a list membership set for `@filter ... in` directives
 - `__sources__[name]` — ERROR (it's a declaration sheet, not a value dictionary)
+- `__render__[key]` — ERROR (`xl3/eval/unsupported-syntax`; options are declarations only)
 
 ### Template Configuration (`__config__` sheet)
 
@@ -346,6 +353,34 @@ References to reserved-sheet contents use the form `__sheet__[key]`:
 | any other key | Author-defined value | `title = Q2 Sales` |
 
 Author-defined values are referenced as `{{ __config__[key] }}`.
+
+### Render Options (`__render__` sheet)
+
+Column A contains option keys and column B literal values, without a header
+row. Set A1 to `formula_mode` and B1 to `adjust` to enable ADR-0081.
+An absent sheet or option, including an empty sheet, defaults to `preserve`.
+Keys and values are case-sensitive. Unknown non-empty keys raise
+`xl3/render/unknown-option`; an explicitly empty or invalid mode raises
+`xl3/formula/invalid-mode`. Rows without a key are ignored.
+
+`formula_mode=adjust` translates supported A1 references for a single vertical,
+ungrouped block, including multi-row records and footer ranges. It clears formula
+caches and requests recalculation on open; xl3 does not calculate Excel formulas.
+Unsupported references and layouts fail with diagnostics. Empty blocks follow
+ADR-0080: unrelated static formulas remain, while references to deleted cells or
+deleted range endpoints raise `xl3/formula/invalid-reference`. Any `__render__`
+sheet, including empty or `preserve`, requires JS for conversion, preview and
+input discovery; auto selects JS and explicit WASM fails. The sheet is removed
+from output. See ADR-0081 for the full rules.
+
+`__config__.formula_mode` remains an author-defined value and does not select
+a mode or backend. Reading it yields the author value, or raises
+`xl3/expression/unknown-name` when undeclared. `__render__[...]` is not an
+expression dictionary and raises `xl3/eval/unsupported-syntax`.
+The optional `TemplateMeta.formula_mode` property makes `writeConfigSheet`
+write hidden `__render__` only when supplied; omission leaves that sheet alone.
+Only templates testing the earlier, unreleased PR #112 format must move their
+rendering-option row from `__config__` to `__render__`.
 
 ### External Data Sources (`__sources__` sheet)
 
@@ -506,7 +541,7 @@ No context object. Everything the render needs is in the two workbooks.
 
 **Directive** — a template-block whose contents start with `@`. Directives modify the surrounding data block. The XTL 0.1 set: `@filter`, `@sort`, `@top`, `@repeat right`, `@source`, `@join`, `@group`, `@subtotal`, `@block`.
 
-**Dunder (sheet)** — a reserved sheet whose name matches the pattern `^__[a-z]+__$`. The four declared dunder sheets are `__config__`, `__inputs__`, `__sources__`, `__lists__`. Author-created sheets matching the pattern are rejected at parse time.
+**Dunder (sheet)** — a reserved sheet whose name matches the pattern `^__[a-z]+__$`. The five declared dunder sheets are `__config__`, `__inputs__`, `__sources__`, `__lists__`, `__render__`. Undeclared sheets matching the pattern are rejected at parse time.
 
 **Empty value** — a value that is missing (`null`/`undefined`), the empty string, or a string consisting only of Unicode whitespace. Numbers (including `0`), Booleans (including `false`), and Dates are NEVER empty.
 
@@ -530,9 +565,9 @@ No context object. Everything the render needs is in the two workbooks.
 
 **Primary source** — inside a `@join` block, the active source — its rows drive the iteration. The joined source provides paired columns through `JoinedSource[Column]` references.
 
-**Reserved sheet** — one of `__config__`, `__inputs__`, `__sources__`, `__lists__`. Author-created sheets matching the dunder pattern are reserved and rejected regardless of whether they match one of the four declared names. Reserved sheets do not appear in output workbooks.
+**Reserved sheet** — one of `__config__`, `__inputs__`, `__sources__`, `__lists__`, `__render__`. Undeclared sheets matching the dunder pattern are reserved and rejected. Reserved sheets do not appear in output workbooks.
 
-**Reserved-sheet reference** — a template expression of the form `__sheet__[key]` that looks up `key` inside a reserved sheet's key-value table. Valid for `__config__`, `__inputs__`, and `__lists__`; `__sources__[name]` is an error.
+**Reserved-sheet reference** — a template expression of the form `__sheet__[key]` that looks up `key` inside a reserved sheet's key-value table. Valid for `__config__`, `__inputs__`, and `__lists__`; `__sources__[name]` and `__render__[key]` are errors because those sheets are declarations only.
 
 **Sheet group** — a grouping of source rows by the keys in a sheet template's name. Each group becomes one output worksheet within its file. Emitted in first-seen order.
 

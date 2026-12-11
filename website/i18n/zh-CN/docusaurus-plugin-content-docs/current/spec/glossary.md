@@ -48,7 +48,7 @@ XTL 规范文档、ADR 与一致性 fixture 中所使用的术语。若某条定
 
 ### Dunder (sheet)
 
-Dunder 工作表。名称匹配 `^__[a-z]+__$` 模式的保留工作表——即以双下划线包裹。声明在册的 dunder 工作表有四张：`__config__`、`__inputs__`、`__sources__`、`__lists__`。匹配该模式的作者自建工作表会在解析时被拒绝。（见 ADR-0011。）
+Dunder 工作表。名称匹配 `^__[a-z]+__$` 模式的保留工作表——即以双下划线包裹。声明在册的 dunder 工作表有五张：`__config__`、`__inputs__`、`__sources__`、`__lists__`、`__render__`。匹配该模式但未定义的工作表会在解析时被拒绝。（见 ADR-0011、ADR-0081。）
 
 ## E
 
@@ -118,11 +118,11 @@ Excel 错误哨兵。值为 `#N/A`、`#VALUE!`、`#DIV/0!` 等的单元格。按
 
 ### Reserved sheet
 
-保留工作表。`__config__`、`__inputs__`、`__sources__`、`__lists__` 之一。它们的名称与行为由 ADR-0011 定义。匹配 dunder 模式的作者自建工作表，无论是否匹配上述四个声明在册名称之一，均视为保留（并被拒绝）。保留工作表不会出现在输出工作簿中。
+保留工作表。`__config__`、`__inputs__`、`__sources__`、`__lists__`、`__render__` 之一。它们的名称与行为由 ADR-0011 和 ADR-0081 定义。匹配 dunder 模式但未定义的工作表视为保留并被拒绝。保留工作表不会出现在输出工作簿中。
 
 ### Reserved-sheet reference
 
-保留工作表引用。形如 `__sheet__[key]` 的模板表达式，用于在某张保留工作表的键-值表中查找 `key`。对 `__config__`、`__inputs__` 与 `__lists__` 有效；形如 `__sources__[name]` 的写法属于错误（`xl3/sources/not-a-dictionary`），因为 `__sources__` 是声明工作表，而非值字典。
+保留工作表引用。形如 `__sheet__[key]` 的模板表达式，用于在某张保留工作表的键-值表中查找 `key`。对 `__config__`、`__inputs__` 与 `__lists__` 有效；`__sources__[name]` 引发 `xl3/sources/not-a-dictionary`，`__render__[key]` 引发 `xl3/eval/unsupported-syntax`。这两者都是声明工作表，而非值字典。
 
 ## S
 

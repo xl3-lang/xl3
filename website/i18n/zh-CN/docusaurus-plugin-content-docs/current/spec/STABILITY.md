@@ -6,6 +6,17 @@ slug: /spec/stability
 
 ## 当前状态
 
+尚未发布的 [ADR-0081](/spec/decisions/opt-in-formula-adjustment) 新增可选的
+`__render__` 声明工作表和 `TemplateMeta.formula_mode`，以及五个错误码：
+`xl3/formula/invalid-mode`、`xl3/formula/unsupported-reference`、
+`xl3/formula/unsupported-layout`、`xl3/formula/invalid-reference`、
+`xl3/render/unknown-option`。现有有效模板和 19 个运行时导出保持不变。
+`__config__.formula_mode` 仍是作者自定义值，不影响渲染模式。
+`__render__` 使用 ADR-0011 已保留的命名空间；即使为空或设为 `preserve`，
+也需要 JS，自动选择使用 JS，显式选择 WASM 会报错。
+只有试用未发布的 PR #112 旧格式的模板需要把渲染选项行移到 `__render__`；
+现有自定义值无需迁移。
+
 XTL 当前版本为 **0.1**。参考实现以 `@xl3-lang/xl3` 发布 XTL 0.1，包版本与规范版本独立演进。根据 ADR-0079，1.0 延后到完成后的技术契约通过 G24 的 90 天稳定窗口。第二语言移植、外部 ADR 与公开生产案例作为 1.x 采用目标持续公开追踪，但不阻塞 1.0。
 
 1.0 将要冻结的契约已经起草完成；剩余延后是为了技术浸泡，而不是功能或生态完整度。

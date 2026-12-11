@@ -6,6 +6,37 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Opt-in formula reference adjustment** (ADR-0081). Set `formula_mode`
+  to `adjust` in the new `__render__` sheet (column A = key, B = value,
+  no header row) to translate per-record A1 references and
+  extend footer ranges for a single vertical, ungrouped block. Relative,
+  absolute and mixed references, multi-row records, directive-row removal,
+  shared formulas and stationary side areas are covered. Template caches
+  are cleared and Excel is requested to recalculate on open. Unsupported
+  layouts/references fail with a sheet/cell diagnostic. The default stays
+  `preserve`; existing valid templates and fixture 129 retain their
+  behavior.
+  Any `__render__` sheet uses JS, including empty and `preserve` declarations;
+  auto selects JS and explicit WASM is rejected.
+  Formula tokenization distinguishes reference intersections from function
+  calls, and direct ROW/COLUMN/ROWS/COLUMNS reference arguments are not
+  mistaken for circular value dependencies.
+
+- Five stable diagnostics: `xl3/formula/invalid-mode`,
+  `xl3/formula/unsupported-reference`, `xl3/formula/unsupported-layout`,
+  `xl3/formula/invalid-reference`, and `xl3/render/unknown-option`.
+
+### Changed
+
+- **Unreleased PR #112 format:** rendering options now live in `__render__`.
+  Templates testing the earlier PR format must move their rendering option
+  row there. `__config__.formula_mode` remains an author-defined value and
+  does not select a mode, preserving the released template contract.
+  `__render__[...]` is rejected as `xl3/eval/unsupported-syntax` because this
+  sheet declares options rather than expression values.
+
 ### Fixed
 
 - Sparse footer and formatting-only rows retain their `outlineLevel` when
@@ -14,7 +45,7 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   operands, regardless of whitespace around a comparison operator (#194).
 - Stage 1 conformance checks ordinary underscore-prefixed sheets such as
   `_Report` for changed values and missing or unexpected sheets. Only the
-  four reserved auxiliary sheets are excluded (#154).
+  declared reserved auxiliary sheets are excluded (#154).
 
 - **An aggregate inside another function or an arithmetic expression now
   returns the aggregate** (#128). `{{ ROUND(SUM([Amount]), 2) }}` and

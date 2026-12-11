@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { FormulaAdjustment } from './formula-adjustment.js';
 import type {
   ParsedTemplate,
   Row,
@@ -265,6 +266,8 @@ export class Renderer {
     sg: SheetGroup,
     fileKey: GroupKey,
   ) {
+    const formulas =
+      this.parsed.meta.formula_mode === 'adjust' ? new FormulaAdjustment(sheet, st) : undefined;
     // 0. Remove directive rows (iterate in reverse to keep indices
     // stable). ADR-0067: with multi-directive rows now possible (e.g.,
     // two `@block` directives side-by-side at row 1), the same row
@@ -410,9 +413,11 @@ export class Renderer {
         }
       }
     } else {
-      // Legacy: single down-block rendering
-      const adjustedStartRow = adjustRow(st.dataStartRow);
-      const adjustedEndRow = adjustRow(st.dataEndRow);
+      // The declared block owns its full rectangle, including rows without
+      // markers. The legacy fields describe only the inferred marker span.
+      const downBlock = st.blocks.find((b) => b.direction === 'down');
+      const adjustedStartRow = adjustRow(downBlock?.startRow ?? st.dataStartRow);
+      const adjustedEndRow = adjustRow(downBlock?.endRow ?? st.dataEndRow);
 
       const adjustedSt: SheetTemplate = {
         ...st,
@@ -423,7 +428,6 @@ export class Renderer {
 
       // ADR-0012: pick the active source from the (single) down block;
       // legacy templates default to `default`.
-      const downBlock = st.blocks.find((b) => b.direction === 'down');
       const activeSource = downBlock?.source ?? 'default';
       const filteredRows = blockRows[0]!;
       const staticCtx = this.buildStaticContext(
@@ -432,16 +436,21 @@ export class Renderer {
         activeSource,
       );
 
-      // Render static rows
+      // Outside-column cells remain static even beside a multi-row block.
+      const colStart = downBlock?.templateColStart ?? 0;
+      const colEnd = downBlock?.templateColEnd ?? 0;
+      const hasColScope = colStart > 0 && colEnd > 0;
       sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-        if (
-          adjustedSt.dataStartRow > 0 &&
-          rowNumber >= adjustedSt.dataStartRow &&
-          rowNumber <= adjustedSt.dataEndRow
-        ) {
-          return;
-        }
-        row.eachCell({ includeEmpty: false }, (cell) => {
+        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+          if (cell.isMerged && cell.master.address !== cell.address) return;
+          if (
+            adjustedStartRow > 0 &&
+            rowNumber >= adjustedStartRow &&
+            rowNumber <= adjustedEndRow &&
+            (!hasColScope || (colNumber >= colStart && colNumber <= colEnd))
+          ) {
+            return;
+          }
           const val = cellString(cell.value);
           if (VAR_PATTERN.test(val)) {
             const normalized = normalizeTemplate(val, this.columns);
@@ -463,10 +472,12 @@ export class Renderer {
             endRow: adjustedEndRow,
           });
         }
+        formulas?.apply(sheet, 0);
         return;
       }
 
       this.renderDataRows(document, sheet, adjustedSt, filteredRows, activeSource, downBlock);
+      formulas?.apply(sheet, filteredRows.length);
     }
   }
 

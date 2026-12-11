@@ -970,7 +970,13 @@ function snippetAt(s: string, index: number): string {
 
 type CellMap = Record<string, Record<string, unknown>>;
 
-const AUXILIARY_SHEETS = new Set(['__config__', '__inputs__', '__sources__', '__lists__']);
+const AUXILIARY_SHEETS = new Set([
+  '__config__',
+  '__inputs__',
+  '__sources__',
+  '__lists__',
+  '__render__',
+]);
 
 async function loadCells(buf: ArrayBuffer): Promise<CellMap> {
   const wb = new ExcelJS.Workbook();

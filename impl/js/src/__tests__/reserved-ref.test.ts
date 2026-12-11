@@ -100,6 +100,43 @@ describe('#126 __config__ / __inputs__ reads', () => {
     expect(await render('"[" & __config__[match_pattern] & "]"')).toBe('[]');
   });
 
+  it.each(['quarterly', 'adjust', 'preserve', ''])(
+    'reads the formula_mode author variable in cells and input defaults: %s',
+    async (mode) => {
+      const sheets: Sheets = {
+        __config__: [['formula_mode', mode]],
+        __inputs__: [
+          ['name', 'type', 'default'],
+          ['modeLabel', 'text', '{{ "Mode: " & __config__[formula_mode] }}'],
+        ],
+      };
+      const expected = `[${mode}]`;
+      expect(await render('"[" & __config__[formula_mode] & "]"', sheets)).toBe(expected);
+      expect(await render('__inputs__[modeLabel]', sheets)).toBe(`Mode: ${mode}`);
+    },
+  );
+
+  it.each([false, true])(
+    'does not synthesize an undeclared formula_mode config key (render settings: %s)',
+    async (renderSettings) => {
+      const sheets: Sheets = renderSettings ? { __render__: [['formula_mode', 'adjust']] } : {};
+      expect(await errorCode(render('__config__[formula_mode]', sheets))).toBe(
+        'xl3/expression/unknown-name',
+      );
+      expect(
+        await errorCode(
+          render('__inputs__[modeLabel]', {
+            ...sheets,
+            __inputs__: [
+              ['name', 'type', 'default'],
+              ['modeLabel', 'text', '{{ __config__[formula_mode] }}'],
+            ],
+          }),
+        ),
+      ).toBe('xl3/expression/unknown-name');
+    },
+  );
+
   const inputs: Sheets = {
     __inputs__: [
       ['name', 'type', 'default'],

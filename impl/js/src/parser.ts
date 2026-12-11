@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { FormulaAdjustment } from './formula-adjustment.js';
 import type {
   TemplateMeta,
   TemplateVariable,
@@ -30,11 +31,13 @@ import { canonicalString } from './functions.js';
 import { parseCellValue } from './reader.js';
 
 const CONFIG_SHEET = '__config__';
+const RENDER_SHEET = '__render__';
 const INPUTS_SHEET = '__inputs__';
 const LISTS_SHEET = '__lists__';
 const SOURCES_SHEET = '__sources__';
 const RESERVED_SHEETS: ReadonlySet<string> = new Set([
   CONFIG_SHEET,
+  RENDER_SHEET,
   INPUTS_SHEET,
   LISTS_SHEET,
   SOURCES_SHEET,
@@ -94,7 +97,7 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
   }
 
   // ADR-0011: reject any sheet whose name matches the reserved
-  // dunder-wrapped pattern but is not one of the four known reserved
+  // dunder-wrapped pattern but is not one of the known reserved
   // sheets. Authors must not invent new __<name>__ sheets.
   for (const worksheet of workbook.worksheets) {
     if (RESERVED_SHEETS.has(worksheet.name)) continue;
@@ -752,6 +755,12 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
     }
   }
 
+  if (meta.formula_mode === 'adjust') {
+    for (const st of sheetTemplates) {
+      new FormulaAdjustment(workbook.getWorksheet(st.originalName)!, st);
+    }
+  }
+
   return {
     meta,
     variables: deduplicateVars(allVars),
@@ -1033,8 +1042,8 @@ export interface ConfigResult {
 }
 
 /**
- * Read the `__config__` sheet and return parsed template metadata
- * plus any author-defined config variables.
+ * Read template metadata from `__config__` and engine options from
+ * `__render__`, plus any author-defined `__config__` variables.
  *
  * @stable Frozen at 1.0 per `spec/STABILITY.md` "Public API surface".
  *
@@ -1055,6 +1064,22 @@ export function readConfigSheet(workbook: ExcelJS.Workbook): ConfigResult {
     match_pattern: '',
   };
   const configVars: Record<string, string> = {};
+
+  // ADR-0081: engine options have their own reserved sheet so an existing
+  // __config__[formula_mode] author variable keeps its original meaning.
+  // Read it independently: a template need not have a __config__ sheet.
+  workbook.getWorksheet(RENDER_SHEET)?.eachRow((row) => {
+    const key = String(row.getCell(1).value ?? '').trim();
+    if (!key) return;
+    if (key !== 'formula_mode') {
+      throw xtlError('xl3/render/unknown-option', `Unknown __render__ option "${key}"`);
+    }
+    const val = String(row.getCell(2).value ?? '').trim();
+    if (val !== 'preserve' && val !== 'adjust') {
+      throw xtlError('xl3/formula/invalid-mode', 'formula_mode must be "preserve" or "adjust"');
+    }
+    meta.formula_mode = val;
+  });
 
   const sheet = workbook.getWorksheet(CONFIG_SHEET);
   if (!sheet) return { meta, configVars };
@@ -1235,7 +1260,8 @@ export function readListsSheet(
 
 /**
  * Write template metadata to the workbook's hidden `__config__`
- * sheet, replacing any existing config sheet.
+ * sheet, replacing any existing config sheet. An explicit `formula_mode`
+ * is written to hidden `__render__`; omitting it leaves that sheet unchanged.
  *
  * @stable Frozen at 1.0 per `spec/STABILITY.md` "Public API surface".
  *
@@ -1267,6 +1293,19 @@ export function writeConfigSheet(workbook: ExcelJS.Workbook, meta: TemplateMeta)
     sheet.getCell(i + 1, 1).value = k;
     sheet.getCell(i + 1, 2).value = v;
   });
+
+  const formulaMode = meta.formula_mode;
+  if (formulaMode !== undefined) {
+    const renderSheet = workbook.getWorksheet(RENDER_SHEET) ?? workbook.addWorksheet(RENDER_SHEET);
+    renderSheet.state = 'hidden';
+    let found = false;
+    renderSheet.eachRow((row) => {
+      if (String(row.getCell(1).value ?? '').trim() !== 'formula_mode') return;
+      row.getCell(2).value = formulaMode;
+      found = true;
+    });
+    if (!found) renderSheet.addRow(['formula_mode', formulaMode]);
+  }
 }
 
 export function populateColumnRefs(parsed: TemplateModel) {

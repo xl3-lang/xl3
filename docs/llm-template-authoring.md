@@ -280,7 +280,8 @@ as long as you have ruled out pitfalls #1 and #2.
    trim). Mismatches raise `xl3/source/unknown-column` at render time.
 6. **No reserved-sheet collisions.** Author sheets matching
    `^__[a-z]+__$` other than `__config__`, `__inputs__`, `__sources__`,
-   `__lists__` are rejected at parse time.
+   `__lists__`, `__render__` are rejected at parse time. `__render__` declares
+   render options only (ADR-0081); do not use it as an expression dictionary.
 7. **One template block per cell.** A cell can contain literal text
    plus one or more `{{ … }}` blocks, but each `{{ … }}` must hold a
    single complete expression (no `{{ }}` nesting, no empty bodies).

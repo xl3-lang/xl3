@@ -30,9 +30,20 @@ so — that is different from "nobody checked."
 | Cell comments (notes) | **Preserved** | A comment on a `{{ [Column] }}` cell survives onto the rendered cell. |
 | Sheet protection, per-cell lock/hidden flags | **Preserved** | Engine-written cells inherit the template cell's lock state rather than a synthesized default. |
 | Workbook properties — theme, document properties | **Preserved** | Fixture `120-workbook-properties-preserved`. |
-| Native Excel formulas in static cells | **Preserved** | A formula xl3 didn't generate is carried through untouched (ADR-0046). Use this for anything Excel can compute at open time — see [Cookbook 16](./guides/16-xtl-vs-excel-formula.md). |
+| Native Excel formulas in static cells | **Preserved** | Formula text and caches are preserved by default (ADR-0046). Opt-in `formula_mode=adjust` translates supported references and clears caches under ADR-0081; see [Cookbook 16](./guides/16-xtl-vs-excel-formula.md). |
 
 ## Rules with ranges
+
+**Unreleased opt-in:** `formula_mode=adjust` in `__render__` translates
+ordinary A1 cell formulas for a single vertical, ungrouped block and extends
+static ranges covering that block. It clears formula caches and requests
+Excel recalculation. Unsupported references fail instead of being guessed.
+The default remains `preserve`; this option does not change the named-range,
+image-anchor, print-area, chart, CF/DV-formula or page-break contracts below.
+The sheet contains key/value rows without a header and is removed from output.
+It requires JS even when empty or set to `preserve`; a `formula_mode` author
+value in `__config__` has no rendering effect.
+See [the formula guide](./guides/16-xtl-vs-excel-formula.md).
 
 Range-bearing features follow one of two contracts. Conditional formatting
 and data validation grow only when their authored range is fully contained in

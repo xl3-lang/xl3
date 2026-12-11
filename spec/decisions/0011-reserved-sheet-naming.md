@@ -67,11 +67,17 @@ Adopt option C.
 | `__inputs__` | Runtime input declarations (collection; ADR-0010) |
 | `__sources__` | External data source declarations (collection; reserved for ADR-0012) |
 | `__lists__` | Author-defined membership lists (collection — columns are lists) |
+| `__render__` | Render-option declarations (key/value rows; added by ADR-0081) |
 
 The pattern `__name__` is the *recognition rule*: any sheet whose
 name matches `^__[a-z]+__$` (lowercase letters between dunder
 wrappers) is xl3-defined. Authors MUST NOT create sheets with that
 shape; engines MAY warn or error on unrecognized matches.
+
+ADR-0081 declares `__render__` within this already-reserved namespace.
+It is removed from outputs and is not an expression dictionary:
+`__render__[...]` raises `xl3/eval/unsupported-syntax`. This addition does
+not reserve any new key in the author-defined `__config__` namespace.
 
 All other sheet names — including those starting with a single `_` —
 are user-defined and belong to template content (rendered output,
