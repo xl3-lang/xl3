@@ -1116,8 +1116,15 @@ export function readConfigSheet(workbook: ExcelJS.Workbook): ConfigResult {
         }
         // ADR-0011: any non-system key is an author-defined value
         // accessed via {{ __config__[key] }}. The leading-`_` prefix
-        // convention is retired.
-        configVars[key] = val;
+        // convention is retired. Defined, not assigned (#126): assigning
+        // the key `__proto__` would reach the prototype setter and drop
+        // the declared value.
+        Object.defineProperty(configVars, key, {
+          value: val,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
     }
   });
 

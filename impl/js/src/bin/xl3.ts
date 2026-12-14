@@ -195,7 +195,9 @@ function toArrayBuffer(buf: Buffer): ArrayBuffer {
 
 async function resolveInputs(cli: Cli): Promise<Record<string, unknown>> {
   const withExtras = cli as Cli & { inputsFile?: string; inputPairs?: [string, string][] };
-  const merged: Record<string, unknown> = {};
+  // Collected as entries, not assigned into an object (#126): an input may
+  // be named `__proto__`, and assigning that key would drop its value.
+  const entries: [string, unknown][] = [];
 
   if (withExtras.inputsFile) {
     const raw =
@@ -211,13 +213,13 @@ async function resolveInputs(cli: Cli): Promise<Record<string, unknown>> {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       die('--inputs must be a JSON object');
     }
-    Object.assign(merged, parsed);
+    entries.push(...Object.entries(parsed));
   }
 
   // `--input=k=v` wins over the file, so a scripted run can override one
   // value without rewriting the JSON.
-  for (const [k, v] of withExtras.inputPairs ?? []) merged[k] = v;
-  return merged;
+  entries.push(...(withExtras.inputPairs ?? []));
+  return Object.fromEntries(entries);
 }
 
 /** True when the source should be read as `xl3-source-json/0.1`. */

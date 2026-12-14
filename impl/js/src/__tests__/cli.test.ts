@@ -415,6 +415,39 @@ describeCli('xl3 CLI', () => {
     expect(JSON.parse(stdout).files[0].filename).toBe('Busan_report.xlsx');
   });
 
+  // #126 — a host value for an input named `__proto__` used to be assigned
+  // into a plain object, which dropped it before the engine saw it.
+  it.each(['region', '__proto__'])('passes a host value for an input named %s', async (name) => {
+    const dir = tempDir();
+    const template = new ExcelJS.Workbook();
+    template
+      .addWorksheet('__config__')
+      .addRow(['output_file_pattern', `{{ __inputs__[${name}] }}.xlsx`]);
+    template.addWorksheet('__inputs__').addRows([
+      ['name', 'type'],
+      [name, 'text'],
+    ]);
+    template.addWorksheet('Report').getCell('A1').value = '{{ [Value] }}';
+    const templatePath = join(dir, 'template.xlsx');
+    writeFileSync(templatePath, Buffer.from(await template.xlsx.writeBuffer()));
+    const inputsFile = join(dir, 'inputs.json');
+    writeFileSync(inputsFile, `{"${name}":"from-file"}`);
+    const source = JSON.stringify({
+      version: 'xl3-source-json/0.1',
+      sources: { default: { headers: ['Value'], rows: [[1]] } },
+    });
+    const filename = async (...flags: string[]) => {
+      const r = await cli(['preview', templatePath, '--data=-', ...flags], source);
+      return r.code === 0 ? JSON.parse(r.stdout).files[0].filename : r.stderr;
+    };
+
+    expect(await filename(`--input=${name}=from-flag`)).toBe('from-flag.xlsx');
+    expect(await filename(`--inputs=${inputsFile}`)).toBe('from-file.xlsx');
+    expect(await filename(`--inputs=${inputsFile}`, `--input=${name}=from-flag`)).toBe(
+      'from-flag.xlsx',
+    );
+  });
+
   it('surfaces a missing required input as its error code', async () => {
     const { code, stderr } = await cli([
       'preview',

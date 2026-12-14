@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import ExcelJS from 'exceljs';
-import { convertJson, readInputsSheet } from '../index.js';
+import { convertJson, readConfigSheet, readInputsSheet } from '../index.js';
 import { isXtlError } from '../error-codes.js';
 
 /**
@@ -196,5 +196,102 @@ describe('#126 __config__ / __inputs__ reads', () => {
       x: 'H1',
       y: 'Monthly report',
     });
+  });
+});
+
+/**
+ * Issue #126, second half — a name the template declares keeps its value
+ * whatever the name is. `__proto__` is a legal `__config__` key and a legal
+ * `__inputs__` name; assigning it to a plain object went to the prototype
+ * setter instead of storing a property, so the declared value was lost and
+ * the read then failed as "undeclared".
+ */
+describe('#126 a declared __proto__ name keeps its value', () => {
+  const NAMES = ['region', 'constructor', '__proto__'];
+
+  it.each(NAMES)('__config__[%s] reads the declared value', async (name) => {
+    expect(await render(`__config__[${name}]`, { __config__: [[name, 'hello']] })).toBe('hello');
+  });
+
+  it.each(NAMES)('__config__[%s] declared with an empty value reads as empty', async (name) => {
+    expect(await render(`__config__[${name}]`, { __config__: [[name, '']] })).toBe('');
+  });
+
+  it.each(NAMES)('__inputs__[%s] reads the host value', async (name) => {
+    const sheets: Sheets = {
+      __inputs__: [
+        ['name', 'type'],
+        [name, 'text'],
+      ],
+    };
+    // JSON.parse creates an own `__proto__` property, as a host that reads
+    // its inputs from a request body would.
+    const inputs = JSON.parse(`{"${name}":"hello"}`) as Record<string, unknown>;
+    expect(await render(`__inputs__[${name}]`, sheets, { inputs })).toBe('hello');
+  });
+
+  it.each(NAMES)('__inputs__[%s] reads the declared default', async (name) => {
+    const sheets: Sheets = {
+      __inputs__: [
+        ['name', 'type', 'default'],
+        [name, 'text', 'fallback'],
+      ],
+    };
+    expect(await render(`__inputs__[${name}]`, sheets)).toBe('fallback');
+  });
+
+  it.each(NAMES)('an input default reads a declared __config__[%s]', async (name) => {
+    const sheets: Sheets = {
+      __config__: [[name, 'from config']],
+      __inputs__: [
+        ['name', 'type', 'default'],
+        ['heading', 'text', `{{ __config__[${name}] }}`],
+      ],
+    };
+    expect(await render('__inputs__[heading]', sheets)).toBe('from config');
+  });
+
+  it.each(NAMES.flatMap((name) => [[name, 'hello'] as const, [name, ''] as const]))(
+    'an input named %s conflicts with the config row of that name (value %j)',
+    async (name, value) => {
+      const sheets: Sheets = {
+        __config__: [[name, value]],
+        __inputs__: [
+          ['name', 'type'],
+          [name, 'text'],
+        ],
+      };
+      expect(await errorCode(render('"x"', sheets))).toBe('xl3/inputs/conflict-config');
+    },
+  );
+
+  it('readConfigSheet stores __proto__ as an own property and leaves the prototype alone', () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('__config__').addRows([
+      ['__proto__', 'hello'],
+      ['region', 'APAC'],
+    ]);
+    const { configVars } = readConfigSheet(wb);
+
+    expect(Object.keys(configVars).sort()).toEqual(['__proto__', 'region']);
+    expect(Object.getOwnPropertyDescriptor(configVars, '__proto__')?.value).toBe('hello');
+    expect(Object.getPrototypeOf(configVars)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).region).toBeUndefined();
+  });
+
+  it('an undeclared __proto__ is still an unknown name beside declared ones', async () => {
+    const sheets: Sheets = {
+      __config__: [['region', 'APAC']],
+      __inputs__: [
+        ['name', 'type', 'default'],
+        ['month', 'text', '2026-05'],
+      ],
+    };
+    expect(await errorCode(render('__config__[__proto__]', sheets))).toBe(
+      'xl3/expression/unknown-name',
+    );
+    expect(await errorCode(render('__inputs__[__proto__]', sheets))).toBe(
+      'xl3/expression/unknown-name',
+    );
   });
 });

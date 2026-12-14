@@ -494,3 +494,40 @@ describe('comparable — cell kinds cannot impersonate each other (#92)', () => 
     expect(comparable({ richText: [{ text: 'ab' }, { text: 'c' }] })).toBe(comparable('abc'));
   });
 });
+
+// #126 — a fixture may assign an input named `__proto__`; the runner has to
+// hand it to the engine like any other name.
+describe('fixture inputs reach the engine under any name', () => {
+  it.each(['region', '__proto__'])('an input named %s', async (name) => {
+    const root = await mkdtemp(join(tmpdir(), 'xl3-conformance-inputs-'));
+    const dir = join(root, '001-input-name');
+    try {
+      await mkdir(dir);
+      const book = async (build: (wb: ExcelJS.Workbook) => void, file: string) => {
+        const wb = new ExcelJS.Workbook();
+        build(wb);
+        await writeFile(join(dir, file), Buffer.from(await wb.xlsx.writeBuffer()));
+      };
+      await book((wb) => {
+        wb.addWorksheet('__config__').addRow(['output_file_pattern', 'out.xlsx']);
+        wb.addWorksheet('__inputs__').addRows([
+          ['name', 'type', 'default'],
+          [name, 'text', 'fallback'],
+        ]);
+        wb.addWorksheet('Report').getCell('A1').value = `{{ __inputs__[${name}] }}`;
+      }, 'template.xlsx');
+      await book((wb) => wb.addWorksheet('Data').addRows([['Value'], [1]]), 'data.xlsx');
+      await book((wb) => {
+        wb.addWorksheet('Report').getCell('A1').value = 'hello';
+      }, 'expected.xlsx');
+      await writeFile(
+        join(dir, 'meta.yaml'),
+        `description: input name\nspec_section: ADR-0010\nspec_version: "0.1"\ntags: [runner]\nverified_by: [hand]\ninputs:\n  - name: ${name}\n    value: hello\n`,
+      );
+      const report = await runConformance({ fixtureDir: root, engine: 'js' });
+      expect(report.results[0]).toMatchObject({ status: 'pass' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
