@@ -135,8 +135,8 @@ export function compareValues(a: unknown, b: unknown): -1 | 0 | 1 {
 
   // ADR-0017: two dates compare by their underlying timestamp.
   if (a instanceof Date && b instanceof Date) {
-    const ta = a.getTime();
-    const tb = b.getTime();
+    const ta = (normalizeFiniteValue(a) as Date).getTime();
+    const tb = (normalizeFiniteValue(b) as Date).getTime();
     return ta < tb ? -1 : ta > tb ? 1 : 0;
   }
 
@@ -474,7 +474,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     }
     const formatted = formatNumber(v, f);
     if (formatted !== null) return formatted;
-    return String(v ?? '');
+    return String(normalizeFiniteValue(v) ?? '');
   },
 
   // ADR-0019 amendment (2026-05-18): date arithmetic functions.

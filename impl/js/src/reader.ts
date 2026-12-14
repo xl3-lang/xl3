@@ -600,10 +600,21 @@ export function parseCellValue(cell: ExcelJS.Cell): unknown {
     if (result && typeof result === 'object' && 'error' in result) {
       return '';
     }
-    return normalizeFiniteValue(result);
+    return finiteOrEmpty(result);
   }
 
-  return normalizeFiniteValue(v);
+  return finiteOrEmpty(v);
+}
+
+/**
+ * ADR-0017: a number that is not finite reads as empty. A date outside the
+ * supported range is passed on as it is. The source is read whole before
+ * anything is evaluated, so rejecting it here would fail a run for a cell
+ * that no expression reads; it is rejected where a value is used and
+ * before it is written.
+ */
+function finiteOrEmpty<T>(value: T): T | '' {
+  return typeof value === 'number' ? normalizeFiniteValue(value) : value;
 }
 
 function isFormulaValue(v: object): boolean {
