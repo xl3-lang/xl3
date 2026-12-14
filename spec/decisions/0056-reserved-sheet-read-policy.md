@@ -107,10 +107,12 @@ Reading an undeclared key:
 - No new error code (uses `xl3/expression/unknown-name` from
   ADR-0054 for unresolved lookups).
 - Conformance fixture additions:
-  - `156-config-read-system-key` — `{{ __config__[name] }}` renders
+  - `184-config-read-system-key` — `{{ __config__[name] }}` renders
     the template's display name.
-  - `157-config-read-unknown-key-error` — `{{ __config__[ghost] }}`
+  - `185-config-read-unknown-key-error` — `{{ __config__[ghost] }}`
     raises `xl3/expression/unknown-name`.
+  - `186-inputs-read-unknown-name-error` — `{{ __inputs__[ghost] }}`
+    raises the same code.
 
 ## References
 
