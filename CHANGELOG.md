@@ -142,6 +142,16 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   workbook's own `__config__` rows; a value passed in its second argument
   takes precedence for that key.
 
+- **A `__config__` key or `__inputs__` name declared as `__proto__` keeps
+  its value** (#126). The declared value was dropped when it was stored, so
+  `{{ __config__[__proto__] }}` and `{{ __inputs__[__proto__] }}` raised
+  `xl3/expression/unknown-name` for a name the template declares, and
+  declaring the name in both sheets did not raise
+  `xl3/inputs/conflict-config`. The value is now read back, from the config
+  row, the input default, or the host, and the conflict is reported. The
+  CLI's `--input` and `--inputs`, and the conformance runner's fixture
+  inputs, dropped such a host value the same way and now pass it on.
+
 - **`XLOOKUP` evaluates its fallback only when no row matches** (#133,
   ADR-0060). The fallback was evaluated before the search, so an error
   inside it — for example a nested `XLOOKUP` with no match — failed a

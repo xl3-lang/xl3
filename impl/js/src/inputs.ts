@@ -40,8 +40,14 @@ export function resolveInputs(
       continue;
     }
 
-    const stored = coerceInput(spec, raw);
-    resolved[spec.name] = stored;
+    // Defined, not assigned (#126): an input may be named `__proto__`, and
+    // assigning that key would reach the prototype setter and drop the value.
+    Object.defineProperty(resolved, spec.name, {
+      value: coerceInput(spec, raw),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   return resolved;

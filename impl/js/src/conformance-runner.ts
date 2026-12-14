@@ -1193,9 +1193,8 @@ function assignInputField(input: Partial<FixtureInputAssignment>, line: string) 
 
 function inputsAsRecord(items: FixtureInputAssignment[]): Record<string, unknown> | undefined {
   if (items.length === 0) return undefined;
-  const out: Record<string, unknown> = {};
-  for (const it of items) out[it.name] = it.value;
-  return out;
+  // fromEntries defines each name as an own property, `__proto__` included.
+  return Object.fromEntries(items.map((it) => [it.name, it.value]));
 }
 
 function parseComparisonStage(v: string): ComparisonStage {
