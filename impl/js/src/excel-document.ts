@@ -975,6 +975,21 @@ export function placeRangesForBlocks(
   if (dvModel) {
     const placed: Record<string, unknown> = {};
     const moving: [string, unknown][] = [];
+    // ExcelJS holds one validation per cell, so a validation written as a
+    // range across blocks (or a whole column) looks like its cells. True
+    // when the validation on `col``row` runs on, cell after cell, past the
+    // block's rows onto a cell that is in no block: it reaches past the block.
+    const sameAt = (col: string, row: number, text: string) =>
+      dvModel[`${col}${row}`] !== undefined && JSON.stringify(dvModel[`${col}${row}`]) === text;
+    const reachesPastBlock = (col: string, row: number, p: BlockPlacement, validation: unknown) => {
+      const text = JSON.stringify(validation);
+      return [-1, 1].some((step) => {
+        let r = row + step;
+        while (r >= p.templateStartRow && r <= p.templateEndRow && sameAt(col, r, text)) r += step;
+        const outside = r < p.templateStartRow || r > p.templateEndRow;
+        return outside && sameAt(col, r, text) && !ownerOf(r, r, `${col}${r}`);
+      });
+    };
     for (const [address, validation] of Object.entries(dvModel)) {
       const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(address);
       const col = m?.[1]!.toUpperCase();
@@ -984,7 +999,12 @@ export function placeRangesForBlocks(
       const shift = owner && shiftOf(owner, anchored);
       if (!owner || shift === undefined) {
         placed[address] = validation; // in no block, range-keyed, or row-anchored
-      } else if (shift !== null) {
+      } else if (shift === null) {
+        // The block is gone. Its own validation goes with it; one that
+        // reaches past it keeps its cell, or the range would have a hole
+        // where the cells below moved up.
+        if (reachesPastBlock(col!, row, owner, validation)) placed[address] = validation;
+      } else {
         moving.push([`${col}${row + shift}`, validation]);
         for (const target of replicatedRowsFor(
           row,
