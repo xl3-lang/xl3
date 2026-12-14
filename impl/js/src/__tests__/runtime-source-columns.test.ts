@@ -151,6 +151,32 @@ describe('conversion checks declared headers without a separate validation call 
         [1, 'first'],
       ]);
     });
+
+    for (const empty of [false, true]) {
+      for (const name of ['default', 'S']) {
+        it.each(['S[Amount', 'Prefix S[Amount'])(
+          `${kind}, empty=${empty}, source=${name}: treats the entire %s header as one reference`,
+          async (column) => {
+            const input = source(empty);
+            input.sources[name] = { headers: [column], rows: empty ? [] : [[10]] };
+            const reference = name === 'default' ? `[${column}]` : `S[${column}]`;
+            const rows = [[`{{ SUM(${reference}) }}`]];
+            const sheet = await outputSheet(kind, rows, input);
+            expect(sheet.getCell('A1').value).toBe(empty ? 0 : 10);
+
+            // The whole name must still be checked, including for an empty
+            // source. A real missing header is not hidden by opaque scanning.
+            input.sources[name]!.headers = ['Other'];
+            await expect(convertSource(kind, await template(rows), input)).rejects.toMatchObject({
+              code: 'xl3/source/unknown-column',
+              message: expect.stringContaining(
+                `Column "${column}" does not exist in source "${name}"`,
+              ),
+            });
+          },
+        );
+      }
+    }
   }
 
   it('checks a named block against its own headers, not the default source', async () => {

@@ -286,6 +286,41 @@ describe('validateSourceJson', () => {
     ]);
   });
 
+  it('collects whole reference tokens while ignoring literals and reserved keys', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('__sources__').addRows([
+      ['name', 'sheet'],
+      ['S', 'S'],
+    ]);
+    workbook.addWorksheet('__config__').addRow(['S[Amount', 'configured']);
+    workbook
+      .addWorksheet('Report')
+      .addRow([
+        '{{ SUM([S[Amount]) }}',
+        '{{ SUM(S[Prefix S[Amount]) }}',
+        '{{ SUM([Say "Hi"]) }}',
+        '{{ "S[Missing]" }}',
+        '{{ __config__[S[Amount] }}',
+        '{{ SUM(S[Value]) }}',
+      ]);
+    const report = await validateSourceJson(await toBuffer(workbook), {
+      version: 'xl3-source-json/0.1',
+      sources: {
+        default: { headers: ['S[Amount', 'Say "Hi"'], rows: [[10, 20]] },
+        S: { headers: ['Prefix S[Amount', 'Value'], rows: [[30, 40]] },
+      },
+    });
+
+    expect(report.ok).toBe(true);
+    expect(report.diagnostics).toEqual([]);
+    expect(
+      report.contract.sources.map(({ name, requiredColumns }) => ({ name, requiredColumns })),
+    ).toEqual([
+      { name: 'default', requiredColumns: ['S[Amount', 'Say "Hi"'] },
+      { name: 'S', requiredColumns: ['Prefix S[Amount', 'Value'] },
+    ]);
+  });
+
   it('includes @join primary and joined keys in the contract', async () => {
     const validation = await validateSourceJson(
       await multiSourceTemplate([
