@@ -32,6 +32,7 @@ import {
   deleteEmptyBlockRows,
   detachOutsideMerges,
   extendRangesForExpansion,
+  placeRangesForBlocks,
   removeRowsFromRanges,
   sanitizeFilename,
   sanitizeSheetName,
@@ -371,6 +372,13 @@ export class Renderer {
           : [],
       );
       const renderedHeights = new Map<DataBlock, number>();
+      // #124: CF / DV ranges keep their template addresses while the blocks
+      // move. Note where each block was and where it ends up; the ranges are
+      // placed once, after the layout is final.
+      const templateRows = new Map(
+        adjustedBlocks.map((b) => [b, { start: b.startRow, end: b.endRow }]),
+      );
+      const placed = new Map<DataBlock, { startRow: number | null; delta: number }>();
 
       for (const [index, { block, rows: filteredRows }] of renderBlocks.entries()) {
         // Expand surviving blocks before planning any deletions. Otherwise a
@@ -385,6 +393,7 @@ export class Renderer {
 
         if (block.direction === 'right') {
           this.renderDataCols(sheet, block, filteredRows, staticCtx, 0);
+          placed.set(block, { startRow: block.startRow, delta: 0 });
         } else {
           // A partially overlapping downstream block must move as a rectangle:
           // preserving its other columns in place would split its template.
@@ -403,6 +412,7 @@ export class Renderer {
             if (block.startRow > 0) {
               deleteBlockRows(sheet, block, movesCell);
               delta = -(block.endRow - block.startRow + 1);
+              placed.set(block, { startRow: null, delta: 0 });
             }
           } else {
             const asSt: SheetTemplate = {
@@ -422,6 +432,7 @@ export class Renderer {
               deleteTogether,
             );
             renderedHeights.set(block, block.endRow - block.startRow + 1 + delta);
+            placed.set(block, { startRow: block.startRow, delta });
           }
           for (const later of movingBlocks.slice(1)) {
             later.startRow += delta;
@@ -429,8 +440,10 @@ export class Renderer {
           }
         }
       }
+      let finalRow: ((row: number, col: number) => number | null) | undefined;
       if (deleteTogether) {
-        deleteEmptyBlockRows(
+        for (const { block } of emptyBlocks) placed.set(block, { startRow: null, delta: 0 });
+        finalRow = deleteEmptyBlockRows(
           sheet,
           emptyBlocks.map(({ block }) => ({ block, movingBlocks: movingByBlock.get(block)! })),
           renderBlocks
@@ -442,6 +455,30 @@ export class Renderer {
                 (renderedHeights.get(block) ?? block.endRow - block.startRow + 1) -
                 1,
             })),
+        );
+      }
+      if (multiBlock) {
+        placeRangesForBlocks(
+          sheet,
+          adjustedBlocks.flatMap((block) => {
+            const at = placed.get(block);
+            if (!at) return [];
+            const template = templateRows.get(block)!;
+            const startRow =
+              at.startRow === null
+                ? null
+                : (finalRow?.(at.startRow, block.templateColStart) ?? at.startRow);
+            return [
+              {
+                templateStartRow: template.start,
+                templateEndRow: template.end,
+                colStart: block.templateColStart,
+                colEnd: block.templateColEnd,
+                startRow,
+                delta: at.delta,
+              },
+            ];
+          }),
         );
       }
     } else {
@@ -736,11 +773,12 @@ export class Renderer {
     // Runs last, and reads template coordinates directly: the splice
     // moves cells but leaves both collections addressed as authored, so
     // there is no shift to compensate for here.
-    // With several blocks on the sheet, only the ranges in this block's
-    // columns are this block's to extend.
-    const rangeCols =
-      st.blocks.length > 1 && hasColScope ? { start: colStart, end: colEnd } : undefined;
-    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertCount, rangeCols);
+    // With several blocks on the sheet a block may itself have moved, so
+    // `renderSheet` places the ranges of all of them once the layout is
+    // final (`placeRangesForBlocks`).
+    if (st.blocks.length <= 1) {
+      extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertCount);
+    }
     return insertCount;
   }
 
@@ -980,9 +1018,10 @@ export class Renderer {
     // ADR-0040 (ROADMAP G5), grouped path. The delta here counts the
     // subtotal and repeated group rows too, which is correct: the rule is
     // stated over rows the block grew by, not over data records.
-    const rangeCols =
-      st.blocks.length > 1 && hasColScope ? { start: colStart, end: colEnd } : undefined;
-    extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertDelta, rangeCols);
+    // Several blocks: placed by `renderSheet`, as in `renderDataRows`.
+    if (st.blocks.length <= 1) {
+      extendRangesForExpansion(sheet, st.dataStartRow, st.dataEndRow, insertDelta);
+    }
     return insertDelta;
   }
 

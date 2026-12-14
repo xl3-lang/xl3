@@ -46,6 +46,19 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- **Conditional formatting and data validation follow a block that an
+  earlier block moved** (#124). On a sheet with several blocks, a block
+  that grows moves the blocks below it, but the ranges written for those
+  blocks stayed on their template addresses: with three records in each
+  of two stacked blocks, the second block's rule and validation sat on
+  the first block's third record and covered one cell. A range that
+  belongs to a block now starts on the block's first output row and
+  covers all of its records, and is removed with a block that rendered
+  no record. A range in no block, such as one on a footer, is left as
+  authored as before, and is no longer extended by a block that moved
+  onto its rows. A rule whose formula names a relative row is left
+  exactly as authored when its block moved (ADR-0040, amended
+  2026-12-14). Sheets with one block are unchanged.
 - **Unversioned WASM backends no longer change auto conversion results**
   (#149). Unversioned WASM artifacts, including `xl3-wasm@0.2.1`, are
   ineligible for acceleration: `auto` uses JS, explicit `wasm` rejects

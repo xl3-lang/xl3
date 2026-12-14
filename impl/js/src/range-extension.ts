@@ -189,6 +189,20 @@ function withRows(raw: string, startRow: number, endRow: number): string {
 }
 
 /**
+ * Move one sub-range (`A2`, `$B$2:$C$4`) by `shift` rows, keeping its
+ * columns and `$` markers. A reference that names no rows, or already runs
+ * to Excel's last row, comes back as it was.
+ */
+export function shiftSubRange(raw: string, shift: number): string {
+  if (shift === 0) return raw;
+  const [sub] = parseSqref(raw);
+  if (!sub || sub.coversAllRows || sub.startRow === undefined || sub.endRow === undefined) {
+    return raw;
+  }
+  return withRows(raw, sub.startRow + shift, sub.endRow + shift);
+}
+
+/**
  * Where `row` lands after `removedRows` are deleted from the sheet, or
  * `null` when `row` is itself one of them (#124).
  */

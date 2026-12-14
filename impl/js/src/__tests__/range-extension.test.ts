@@ -6,6 +6,7 @@ import {
   removeRowsFromSqref,
   replicatedRowsFor,
   rowAfterRemoval,
+  shiftSubRange,
 } from '../range-extension.js';
 
 // ADR-0040 § "Extension rule for CF and DV `sqref` ranges", clause by clause.
@@ -189,6 +190,26 @@ describe('removeRowsFromSqref (#124)', () => {
     ['A2:A2', [], 'A2:A2'],
   ])('%s minus rows %j -> %j', (sqref, removed, expected) => {
     expect(removeRowsFromSqref(sqref, removed)).toBe(expected);
+  });
+});
+
+describe('shiftSubRange (#124)', () => {
+  it('moves a cell and a range down and up', () => {
+    expect(shiftSubRange('A3', 2)).toBe('A5');
+    expect(shiftSubRange('A3:B4', 2)).toBe('A5:B6');
+    expect(shiftSubRange('A3:B4', -2)).toBe('A1:B2');
+  });
+
+  it('keeps `$` markers and the order the endpoints were written in', () => {
+    expect(shiftSubRange('$A$3:B$4', 3)).toBe('$A$6:B$7');
+    expect(shiftSubRange('B4:A3', 1)).toBe('B5:A4');
+  });
+
+  it('returns a reference with no rows to move as it was', () => {
+    expect(shiftSubRange('A3:B4', 0)).toBe('A3:B4');
+    expect(shiftSubRange('C:C', 2)).toBe('C:C');
+    expect(shiftSubRange('A2:A1048576', 2)).toBe('A2:A1048576');
+    expect(shiftSubRange('not a range', 2)).toBe('not a range');
   });
 });
 

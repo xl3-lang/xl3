@@ -7,6 +7,8 @@ import {
   removeRowsFromSqref,
   replicatedRowsFor,
   rowAfterRemoval,
+  parseSqref,
+  shiftSubRange,
 } from './range-extension.js';
 import type { DataBlock, XtlWarning } from './types.js';
 
@@ -465,12 +467,15 @@ type BlockRectangle = Pick<
  * Deleting one block at a time can move a footer or another block through a
  * still-present template that is also scheduled for deletion. Only surviving
  * cells, merges, and rendered block footprints can collide in the final plan.
+ *
+ * Returns the plan: the row a cell ends on, or `null` for a cell of a
+ * removed block.
  */
 export function deleteEmptyBlockRows(
   sheet: ExcelJS.Worksheet,
   deletions: readonly { block: BlockRectangle; movingBlocks: readonly BlockRectangle[] }[],
   survivingBlocks: readonly BlockRectangle[],
-): void {
+): (row: number, col: number) => number | null {
   const inside = (row: number, col: number, block: BlockRectangle) =>
     row >= block.startRow &&
     row <= block.endRow &&
@@ -597,6 +602,7 @@ export function deleteEmptyBlockRows(
     if (row.height !== undefined) target.height = row.height;
     if (row.outlineLevel > 0) target.outlineLevel = row.outlineLevel;
   }
+  return targetRow;
 }
 
 /** Remove a vertical block, retaining stationary columns outside its dependent blocks. */
@@ -826,21 +832,15 @@ function insideColumns(subRange: string, cols: { start: number; end: number }): 
 }
 
 /**
- * `blockCols` is the block's column span, given only on a sheet with
- * several blocks. Blocks side by side share their template rows, so the
- * row rule alone is true of each of them for every range on those rows,
- * and each block would extend the other's ranges by its own growth. There
- * a range belongs to the block whose columns hold all of it (ADR-0066,
- * ADR-0068); one that spans blocks, or sits beside them, is in no block
- * and stays as authored, like a partial row overlap (rule 1.2). On a
- * sheet with one block the rule is ADR-0040's as written: rows only.
+ * The ADR-0040 sweep for a sheet with one block: rows only, as the rule
+ * was written. A sheet with several blocks goes through
+ * `placeRangesForBlocks`, where the block's columns decide too.
  */
 export function extendRangesForExpansion(
   sheet: ExcelJS.Worksheet,
   blockStartRow: number,
   blockEndRow: number,
   delta: number,
-  blockCols?: { start: number; end: number },
 ): void {
   if (delta <= 0) return;
   const collections = sheet as unknown as RangeCollections;
@@ -850,16 +850,8 @@ export function extendRangesForExpansion(
   if (Array.isArray(cfs)) {
     for (const cf of cfs) {
       if (!cf || typeof cf.ref !== 'string') continue;
-      // Sub-ranges are independent (rule 4), so each is tested on its own.
-      const subRanges = blockCols ? cf.ref.trim().split(/\s+/) : [cf.ref];
-      let anyChanged = false;
-      const parts = subRanges.map((sub) => {
-        if (blockCols && !insideColumns(sub, blockCols)) return sub;
-        const { ref, changed } = extendSqref(sub, blockStartRow, blockEndRow, delta);
-        anyChanged ||= changed;
-        return ref;
-      });
-      if (anyChanged) cf.ref = parts.join(' ');
+      const { ref, changed } = extendSqref(cf.ref, blockStartRow, blockEndRow, delta);
+      if (changed) cf.ref = ref;
     }
   }
 
@@ -872,7 +864,6 @@ export function extendRangesForExpansion(
       if (!m) continue; // range-keyed or unparseable — leave it alone
       const col = m[1]!.toUpperCase();
       const row = Number(m[2]);
-      if (blockCols && !insideColumns(`${col}${row}`, blockCols)) continue;
       for (const target of replicatedRowsFor(row, blockStartRow, blockEndRow, delta)) {
         const key = `${col}${target}`;
         // Never overwrite a validation the template already put there.
@@ -881,6 +872,138 @@ export function extendRangesForExpansion(
         }
       }
     }
+  }
+}
+
+/** Where one block of a sheet with several blocks ended up. */
+export interface BlockPlacement {
+  /** The block's rows as the ranges name them: template rows, directive rows gone. */
+  templateStartRow: number;
+  templateEndRow: number;
+  /** The block's column span; `0` for a block without one, which takes every column. */
+  colStart: number;
+  colEnd: number;
+  /** The block's first row in the output, or `null` when it had no record and was removed. */
+  startRow: number | null;
+  /** Rows the block grew by. */
+  delta: number;
+}
+
+/**
+ * The ADR-0040 sweep for a sheet with several blocks (amendments of
+ * 2026-11-20 and 2026-12-14).
+ *
+ * A range belongs to the block whose template rectangle holds all of it.
+ * Blocks side by side share their rows, so the columns decide between
+ * them; a range across blocks, beside them, or partly outside one is in no
+ * block and stays as authored (rule 1.2, ADR-0036 row 1).
+ *
+ * A range that belongs to a block goes where the block went: it starts on
+ * the block's first output row, grows by the block's growth, and is
+ * removed with a block that rendered no record. The earlier per-block
+ * sweep compared template coordinates with a block's moved rows, so the
+ * range of a block below a grown one stayed on the grown block's cells and
+ * was never extended (#124).
+ *
+ * Runs once, after every block is laid out, and reads every range from
+ * its template address. Rewriting ranges block by block would let a range
+ * that one block moved land on a later block's template rows and be taken
+ * for that block's own.
+ *
+ * A rule whose formula names a relative row is anchored to the first cell
+ * of its range, and formula text is never rewritten (ADR-0046). It is
+ * extended where it is when its block did not move, as on a sheet with one
+ * block, and is otherwise left exactly as authored.
+ */
+export function placeRangesForBlocks(
+  sheet: ExcelJS.Worksheet,
+  placements: readonly BlockPlacement[],
+): void {
+  const collections = sheet as unknown as RangeCollections;
+  const ownerOf = (startRow: number, endRow: number, subRange: string) =>
+    placements.find(
+      (p) =>
+        startRow >= p.templateStartRow &&
+        endRow <= p.templateEndRow &&
+        (p.colStart === 0 || insideColumns(subRange, { start: p.colStart, end: p.colEnd })),
+    );
+  /** `null`: the block is gone. `undefined`: leave the range as authored. */
+  const shiftOf = (p: BlockPlacement, anchored: boolean): number | null | undefined => {
+    if (p.startRow === null) return anchored ? undefined : null;
+    const shift = p.startRow - p.templateStartRow;
+    return shift !== 0 && anchored ? undefined : shift;
+  };
+
+  const cfs = collections.conditionalFormattings;
+  if (Array.isArray(cfs)) {
+    for (let i = cfs.length - 1; i >= 0; i--) {
+      const cf = cfs[i];
+      if (!cf || typeof cf.ref !== 'string') continue;
+      const anchored = cf.rules?.some((rule) => isRowAnchored(rule?.formulae)) ?? false;
+      const subRanges = parseSqref(cf.ref);
+      const parts: string[] = [];
+      // Sub-ranges are independent (rule 4), so each finds its own block.
+      for (const sub of subRanges) {
+        const owner =
+          sub.coversAllRows || sub.startRow === undefined || sub.endRow === undefined
+            ? undefined
+            : ownerOf(sub.startRow, sub.endRow, sub.raw);
+        const shift = owner && shiftOf(owner, anchored);
+        if (!owner || shift === undefined) {
+          parts.push(sub.raw);
+        } else if (shift !== null) {
+          const { ref } = extendSqref(
+            sub.raw,
+            owner.templateStartRow,
+            owner.templateEndRow,
+            owner.delta,
+          );
+          parts.push(shiftSubRange(ref, shift));
+        }
+      }
+      if (parts.length === 0 && subRanges.length > 0) cfs.splice(i, 1);
+      else if (
+        parts.length !== subRanges.length ||
+        parts.some((part, n) => part !== subRanges[n]!.raw)
+      ) {
+        cf.ref = parts.join(' ');
+      }
+    }
+  }
+
+  const dvModel = collections.dataValidations?.model;
+  if (dvModel) {
+    const placed: Record<string, unknown> = {};
+    const moving: [string, unknown][] = [];
+    for (const [address, validation] of Object.entries(dvModel)) {
+      const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(address);
+      const col = m?.[1]!.toUpperCase();
+      const row = Number(m?.[2]);
+      const owner = m ? ownerOf(row, row, `${col}${row}`) : undefined;
+      const anchored = isRowAnchored((validation as { formulae?: unknown } | null)?.formulae);
+      const shift = owner && shiftOf(owner, anchored);
+      if (!owner || shift === undefined) {
+        placed[address] = validation; // in no block, range-keyed, or row-anchored
+      } else if (shift !== null) {
+        moving.push([`${col}${row + shift}`, validation]);
+        for (const target of replicatedRowsFor(
+          row,
+          owner.templateStartRow,
+          owner.templateEndRow,
+          owner.delta,
+        )) {
+          moving.push([`${col}${target + shift}`, JSON.parse(JSON.stringify(validation))]);
+        }
+      }
+    }
+    // A cell holds one validation, and one that stayed where the template
+    // put it keeps its cell, as on a sheet with one block.
+    for (const [key, validation] of moving) {
+      if (placed[key] === undefined) placed[key] = validation;
+    }
+    // Swap the contents in place: ExcelJS holds this object.
+    for (const key of Object.keys(dvModel)) delete dvModel[key];
+    Object.assign(dvModel, placed);
   }
 }
 
