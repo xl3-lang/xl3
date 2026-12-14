@@ -28,6 +28,13 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   `xl3/formula/unsupported-reference`, `xl3/formula/unsupported-layout`,
   `xl3/formula/invalid-reference`, and `xl3/render/unknown-option`.
 
+- **Conformance fixtures 184–195 pin ADR-0056, ADR-0059, and ADR-0064**
+  (#125, #126, #137): reading a system or undeclared `__config__` key and
+  an undeclared `__inputs__` name, the argument shape of `SUM` and `COUNT`,
+  and which source strings arithmetic accepts as numbers. The corpus is 193
+  fixtures. The three ADRs were exempt from the fixture-coverage check and
+  no longer are.
+
 ### Changed
 
 - **Unreleased PR #112 format:** rendering options now live in `__render__`.

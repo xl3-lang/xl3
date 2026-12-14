@@ -78,7 +78,7 @@ outputs.
 
 ## Fixture Catalog
 
-The XTL 0.1 corpus contains **181 fixtures**. The generated
+The XTL 0.1 corpus contains **193 fixtures**. The generated
 [dashboard](./DASHBOARD.md) lists every fixture and its reported result;
 selected fixture contracts are catalogued below.
 
@@ -181,6 +181,23 @@ selected fixture contracts are catalogued below.
 |---|---|---|
 | 182 | `formula-reference-adjustment` | ADR-0081 adjusts repeated A1 references and footer ranges, preserves styles, and requests recalculation; verified at Stage 2. |
 | 183 | `formula-sheet-reference-rejected` | ADR-0081 rejects explicit sheet references rather than retaining unsafe coordinates. |
+
+### Reserved-sheet reads, aggregate arguments, and coercion shapes
+
+| ID | Fixture | Contract |
+|---|---|---|
+| 184 | `config-read-system-key` | `__config__[key]` reads a system key the same way it reads an author-defined row per ADR-0056. |
+| 185 | `config-read-unknown-key-error` | Reading an undeclared `__config__` key raises `xl3/expression/unknown-name` per ADR-0056. |
+| 186 | `inputs-read-unknown-name-error` | Reading an undeclared `__inputs__` name raises `xl3/expression/unknown-name` per ADR-0056. |
+| 187 | `aggregate-literal-arg-error` | `SUM(1)` raises `xl3/eval/bad-aggregate-arg` per ADR-0059. |
+| 188 | `aggregate-expression-arg-error` | `SUM([Qty] + [Price])` raises `xl3/eval/bad-aggregate-arg` per ADR-0059. |
+| 189 | `count-zero-arg-valid` | `COUNT()` counts the block's rows; `COUNT([Amount])` counts rows with a non-empty Amount. |
+| 190 | `count-literal-arg-error` | `COUNT("Qty")` raises `xl3/eval/bad-aggregate-arg`; a quoted name is not a column reference. |
+| 191 | `coerce-scientific-notation` | Source text in scientific notation coerces to a number in arithmetic per ADR-0064. |
+| 192 | `coerce-hex-prefix-rejected` | `"0x10"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
+| 193 | `coerce-infinity-rejected` | `"Infinity"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
+| 194 | `coerce-leading-plus-rejected` | `"+5"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
+| 195 | `coerce-trailing-text-rejected` | `"5px"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
 
 Fixture 181 is reserved for the numFmt fallback work in PR #121 and is not
 part of this corpus yet. Fixture IDs are not the fixture count.

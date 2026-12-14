@@ -8362,6 +8362,269 @@ async function build180() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 184-186 - reserved-sheet reads (ADR-0056)
+//
+// evaluation.md "Template Configuration": `__config__[key]` resolves to the
+// cell value whether `key` is a system slot or an author-defined row, and
+// reading an unknown key raises xl3/expression/unknown-name. ADR-0056 gives
+// `__inputs__[name]` the same rule for an undeclared input.
+// ---------------------------------------------------------------------------
+async function writeOneRowData(dir) {
+  const wb = new ExcelJS.Workbook();
+  wb.addWorksheet('Data').addRows([['Customer'], ['Acme']]);
+  await writeBook(wb, join(dir, 'data.xlsx'));
+}
+
+async function build184() {
+  const dir = join(FIXTURES, '184-config-read-system-key');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', 'Monthly Report'],
+      ['description', 'Sales by customer'],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+      ['region', 'APAC'], // author-defined row, read by the same form
+    ]);
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = '{{ __config__[name] }}';
+    sh.getCell('A2').value = '{{ __config__[description] }}';
+    sh.getCell('A3').value = '{{ __config__[source_sheet] }}';
+    sh.getCell('A4').value = '{{ __config__[output_file_pattern] }}';
+    sh.getCell('A5').value = '{{ __config__[region] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeOneRowData(dir);
+  {
+    // Each cell holds the text of the row it names in __config__.
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Report').addRows([
+      ['Monthly Report'],
+      ['Sales by customer'],
+      ['Data'],
+      ['output.xlsx'],
+      ['APAC'],
+    ]);
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+async function build185() {
+  const dir = join(FIXTURES, '185-config-read-unknown-key-error');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', 'config-read-unknown-key'],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+      ['region', 'APAC'],
+    ]);
+    // `ghost` is neither a system key nor a declared row.
+    wb.addWorksheet('Report').getCell('A1').value = '{{ __config__[ghost] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeOneRowData(dir);
+  // No expected.xlsx — meta.yaml asserts expected_error.
+}
+
+async function build186() {
+  const dir = join(FIXTURES, '186-inputs-read-unknown-name-error');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', 'inputs-read-unknown-name'],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+    ]);
+    // One input is declared, so the namespace exists; `ghost` is not in it.
+    addInputs(wb, ['name', 'type', 'default'], [['month', 'text', '2026-05']]);
+    wb.addWorksheet('Report').getCell('A1').value = '{{ __inputs__[ghost] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  await writeOneRowData(dir);
+  // No expected.xlsx — meta.yaml asserts expected_error.
+}
+
+// ---------------------------------------------------------------------------
+// 187-190 - aggregate argument shape (ADR-0059)
+//
+// language.md "Aggregates": the single argument to SUM / AVERAGE / MIN /
+// MAX and to the 1-arg form of COUNT MUST be `[Column]` or
+// `Source[Column]`; any other shape raises xl3/eval/bad-aggregate-arg.
+// `COUNT()` counts rows; `COUNT([field])` counts rows whose field is
+// non-empty.
+// ---------------------------------------------------------------------------
+async function buildAggregateArg(id, name, expression) {
+  const dir = join(FIXTURES, `${id}-${name}`);
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', name],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+    ]);
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Result';
+    sh.getCell('B1').value = `{{ ${expression} }}`;
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Data').addRows([
+      ['Customer', 'Qty', 'Price'],
+      ['Acme', 2, 10],
+      ['Beta', 3, 20],
+    ]);
+    await writeBook(wb, join(dir, 'data.xlsx'));
+  }
+  // No expected.xlsx — meta.yaml asserts expected_error.
+}
+
+async function build187() {
+  await buildAggregateArg('187', 'aggregate-literal-arg-error', 'SUM(1)');
+}
+
+async function build188() {
+  await buildAggregateArg('188', 'aggregate-expression-arg-error', 'SUM([Qty] + [Price])');
+}
+
+async function build189() {
+  const dir = join(FIXTURES, '189-count-zero-arg-valid');
+  await mkdir(dir, { recursive: true });
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', 'count-zero-arg-valid'],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+    ]);
+    // A data block above the aggregates, so "the active block" is not in
+    // question: the footer cells count the rows that block renders. One
+    // column only, so the footer is inside the block's column range and
+    // moves down with it (ADR-0066).
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Customer';
+    sh.getCell('A2').value = '{{ [Customer] }}';
+    sh.getCell('A3').value = '{{ COUNT() }}';
+    sh.getCell('A4').value = '{{ COUNT([Amount]) }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+  {
+    // Three rows; Beta has no Amount cell at all.
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Data');
+    sh.addRows([['Customer', 'Amount'], ['Acme', 100], ['Beta'], ['Gamma', 50]]);
+    await writeBook(wb, join(dir, 'data.xlsx'));
+  }
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Report');
+    sh.addRows([['Customer'], ['Acme'], ['Beta'], ['Gamma']]);
+    sh.addRows([
+      [3], // COUNT(): every row
+      [2], // COUNT([Amount]): Acme and Gamma
+    ]);
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+async function build190() {
+  // A quoted name is a string literal, not a column reference (#137).
+  await buildAggregateArg('190', 'count-literal-arg-error', 'COUNT("Qty")');
+}
+
+// ---------------------------------------------------------------------------
+// 191-195 - string-to-number coercion shapes (ADR-0064)
+//
+// language.md "Arithmetic", ADR-0064 table: scientific notation is
+// accepted; a hex prefix, a string producing Infinity, a leading `+`, and
+// trailing non-numeric characters each raise xl3/eval/operand-coercion.
+// The operand is a text cell in the source, not a template literal. The
+// error fixtures match the operand's surface form, which ADR-0023 puts in
+// the message; the wording around it is not pinned.
+// ---------------------------------------------------------------------------
+async function writeCoercionTemplate(dir, name) {
+  const wb = new ExcelJS.Workbook();
+  addConfig(wb, [
+    ['name', name],
+    ['source_sheet', 'Data'],
+    ['source_table', '1'],
+    ['output_file_pattern', 'output.xlsx'],
+  ]);
+  const sh = wb.addWorksheet('Report');
+  sh.getCell('A1').value = 'Label';
+  sh.getCell('B1').value = 'Result';
+  sh.getCell('A2').value = '{{ [Label] }}';
+  sh.getCell('B2').value = '{{ [Value] + 1 }}';
+  await writeBook(wb, join(dir, 'template.xlsx'));
+}
+
+async function writeCoercionData(dir, rows) {
+  const wb = new ExcelJS.Workbook();
+  const sh = wb.addWorksheet('Data');
+  sh.addRows([['Label', 'Value'], ...rows]);
+  for (const [, value] of rows) {
+    if (typeof value !== 'string') throw new Error('coercion operands must be text cells');
+  }
+  await writeBook(wb, join(dir, 'data.xlsx'));
+}
+
+async function build191() {
+  const name = 'coerce-scientific-notation';
+  const dir = join(FIXTURES, `191-${name}`);
+  await mkdir(dir, { recursive: true });
+  await writeCoercionTemplate(dir, name);
+  await writeCoercionData(dir, [
+    ['lower-e', '1e5'],
+    ['upper-e', '1.5E10'],
+    ['negative', '-2.5e-1'],
+  ]);
+  {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Report').addRows([
+      ['Label', 'Result'],
+      ['lower-e', 100001], // 100000 + 1
+      ['upper-e', 15000000001], // 15000000000 + 1
+      ['negative', 0.75], // -0.25 + 1, exact in binary
+    ]);
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
+async function buildCoercionRejected(id, name, label, value) {
+  const dir = join(FIXTURES, `${id}-${name}`);
+  await mkdir(dir, { recursive: true });
+  await writeCoercionTemplate(dir, name);
+  await writeCoercionData(dir, [[label, value]]);
+  // No expected.xlsx — meta.yaml asserts expected_error.
+}
+
+async function build192() {
+  await buildCoercionRejected('192', 'coerce-hex-prefix-rejected', 'hex', '0x10');
+}
+
+async function build193() {
+  await buildCoercionRejected('193', 'coerce-infinity-rejected', 'infinity', 'Infinity');
+}
+
+async function build194() {
+  await buildCoercionRejected('194', 'coerce-leading-plus-rejected', 'plus', '+5');
+}
+
+async function build195() {
+  await buildCoercionRejected('195', 'coerce-trailing-text-rejected', 'unit', '5px');
+}
+
 const builders = [
   ['001', build001],
   ['002', build002],
@@ -8512,6 +8775,18 @@ const builders = [
   ['178', build178],
   ['179', build179],
   ['180', build180],
+  ['184', build184],
+  ['185', build185],
+  ['186', build186],
+  ['187', build187],
+  ['188', build188],
+  ['189', build189],
+  ['190', build190],
+  ['191', build191],
+  ['192', build192],
+  ['193', build193],
+  ['194', build194],
+  ['195', build195],
 ];
 
 const selected = new Set(process.argv.slice(2));

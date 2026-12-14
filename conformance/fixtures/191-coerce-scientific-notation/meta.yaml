@@ -1,0 +1,5 @@
+description: "Source text in scientific notation coerces to a number in arithmetic, with either `e` or `E` and a negative mantissa or exponent."
+spec_section: language.md "Arithmetic"; ADR-0064
+spec_version: "0.1"
+tags: [adr-0064, operator, coercion, arithmetic]
+verified_by: [hand]

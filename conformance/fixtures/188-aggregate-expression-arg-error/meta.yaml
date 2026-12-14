@@ -1,0 +1,7 @@
+description: "SUM over per-row arithmetic (`[Qty] + [Price]`) is rejected rather than evaluated per row."
+spec_section: language.md "Aggregates"; ADR-0059
+spec_version: "0.1"
+tags: [adr-0059, aggregate, error]
+verified_by: [hand]
+expected_error: 'requires a column reference as its argument'
+expected_error_code: 'xl3/eval/bad-aggregate-arg'
