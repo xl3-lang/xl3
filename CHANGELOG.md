@@ -72,10 +72,15 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   date** (#181). Nonfinite numbers follow the existing empty-value
   contract. A representable average and ROUND result survive intermediate
   overflow; an out-of-range date raises `xl3/eval/type-mismatch`.
+  A source cell that holds such a date (for example a millisecond
+  timestamp under a date format) raises it where an expression uses the
+  value, so a column the template never reads does not fail the
+  conversion or the preview.
 - **Conversion validates required source headers even when there are no
   rows** (#189). Missing join, filter, sort, group, aggregate, and lookup
   columns raise `xl3/source/unknown-column` instead of silently dropping
   records or producing a zero total. Preview keeps its diagnostics policy.
+  The error names the first template cell that requires the column.
   A column name containing `[` is read as one header token, so a name such
   as `S[Amount` is not mistaken for a reference into source `S`.
 
