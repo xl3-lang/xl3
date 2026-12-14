@@ -5,6 +5,8 @@
   `172-outline-level-preservation`)
 - **Amended:** 2026-11-20 — which block a range belongs to on a sheet
   with several blocks (see the amendment at the end)
+- **Amended:** 2026-12-14 — where a block's range goes when the block
+  itself moved (see the second amendment at the end)
 - **Date:** 2026-05-18
 - **Spec target:** XTL 0.1
 - **Affects:** ADR-0036 (template feature preservation matrix),
@@ -297,3 +299,103 @@ take the column test too is left open.
   not later read as covered (see the numbering note above).
 - Ports MUST apply the column test on a sheet with several blocks. A
   port that applies rule 1.1 alone there reproduces the table above.
+
+## Amendment (2026-12-14) — a block's range goes where the block goes
+
+The extension rule compares a range with "the block's row span" and
+keeps the range's start: "end-row += `delta`. Start row, start column,
+and end column are unchanged." Both statements take for granted that the
+block starts on the row the template put it on. Since ADR-0068 a sheet
+can hold blocks stacked in the same columns, and a block that grows
+moves the blocks below it. The cells of a moved block are then on other
+rows than the ranges written for them.
+
+Measured on the reference implementation for xl3#124 (`main` at
+`8b5a792`): two single-row blocks in column A, on rows 1 and 3 once the
+directive rows are gone, a separator between them, and a CF rule and a
+list validation on the second block's data row.
+
+| Records in each block | Second block renders on | Its CF / DV |
+|---|---|---|
+| 1 | `A3` | `A3` |
+| 3 | `A5:A7` | `A3`, which holds the first block's third record |
+
+The range was neither moved nor extended. The implementation compared
+the range's template rows with the block's rows in the output and found
+no containment. The same comparison matched ranges that are in no block:
+with 2 and 3 records the second block renders on `A4:A6`, and a rule
+authored on the footer cell `A4` was extended to `A4:A6`.
+
+The "Multi-block templates" paragraph requires that "a range contained
+in block 2 extends by block 2's delta". That extension only means
+something when the range is on block 2's cells.
+
+### Normative rules (second amendment)
+
+On a sheet rendered with **more than one data block**:
+
+1. Containment (rule 1.1 and the 2026-11-20 amendment) MUST be tested
+   in template coordinates: the block's rows and columns as authored,
+   after the directive rows are removed. Where the block is in the
+   output plays no part in the test.
+2. A range contained in a block that rendered at least one record MUST
+   move with the block: start-row += `shift` and end-row += `shift` +
+   `delta`, where `shift` is the number of rows the block's first row
+   moved (negative when a block above it was removed) and `delta` is
+   the block's own growth. With `shift` = 0 this is rule 2 as written.
+3. A range contained in a block that rendered no record MUST be removed
+   together with the block's rows. A multi-range `sqref` loses that
+   sub-range only; a rule left with no range is removed.
+4. A range contained in no block is unchanged, as before. It does not
+   follow the cells below a block that grew or was removed (ADR-0036).
+5. Data validation follows the same rules cell by cell. A cell holds
+   one validation. Where a validation placed by rule 2 meets one that
+   stayed under rule 4, the one that stayed keeps the cell.
+6. A rule formula is anchored to the first cell of the rule's range and
+   is never rewritten (ADR-0046). A rule whose formula names a relative
+   row, such as `$B2>100`, would test other rows than the author's once
+   its range moved. Such a rule is exempt from rules 2 and 3 when
+   `shift` is not 0 or its block was removed: it MUST be left exactly
+   as authored. With `shift` = 0 it is extended in place, as on a sheet
+   with one block.
+
+A horizontal block (`@repeat right`) that a block above it moved takes
+rule 2 with `delta` = 0. Ranges are still not extended across columns.
+
+On a sheet with **exactly one data block** nothing changes. In
+particular, a range on the rows of a single block that rendered no
+record stays as authored. That is the behavior as shipped. Whether
+rule 3 should apply there is left open, for the reason the first
+amendment gives for the column test.
+
+### Consequences (second amendment)
+
+- The reference implementation places the ranges of all blocks in one
+  sweep after the layout is final, reading each range from its template
+  address (xl3#124). A sweep per block in output order is not
+  equivalent: a range that one block moved can land on the template
+  rows of a later block and be taken for that block's own.
+- Output changes only on sheets with several blocks, in four ways: a
+  moved block's ranges are on its records; a removed block's ranges are
+  gone; a range in no block is no longer extended by a block that moved
+  onto its rows; and a validation on a lower block's template address no
+  longer stops the replication of the validation of the block above.
+- Rule 4 has a cost that this amendment does not remove. A range on a
+  separator or a footer stays on its template address while its cell
+  moves. When a moved block renders onto that address, the cell carries
+  both CF rules, and by rule 5 the separator's or footer's validation
+  instead of the block's. This is the single-block behavior (a footer
+  validation under a growing block) appearing between blocks. Authors
+  can avoid it with whole-column ranges or by keeping validations inside
+  blocks.
+- The rules are pinned by the reference implementation's own tests
+  (`stacked-block-ranges.test.ts`): three stacked blocks with 0 to 3
+  records each in both declaration orders, a multi-range `sqref`, ranges
+  in no block, a block of two template rows, blocks that share only some
+  columns, a horizontal block, and a rule with a relative row.
+- **No conformance fixture pins this amendment**, as with the first
+  one. It is named here as missing so that it is not later read as
+  covered.
+- Ports MUST test containment in template coordinates on a sheet with
+  several blocks. A port that tests against output rows reproduces the
+  table above.
