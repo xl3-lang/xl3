@@ -56,9 +56,13 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   covers all of its records, and is removed with a block that rendered
   no record. A range in no block, such as one on a footer, is left as
   authored as before, and is no longer extended by a block that moved
-  onto its rows. A rule whose formula names a relative row is left
-  exactly as authored when its block moved (ADR-0040, amended
-  2026-12-14). Sheets with one block are unchanged.
+  onto its rows. Three cases stay as authored: a rule whose formula
+  names a relative row when its block moved, together with the other
+  rules of the same `conditionalFormatting` element; a validation on a
+  cell that a footer's or separator's validation already holds; and a
+  validation that reaches past a removed block, such as one on a whole
+  column (ADR-0040, amended 2026-12-14). Sheets with one block are
+  unchanged.
 - **Unversioned WASM backends no longer change auto conversion results**
   (#149). Unversioned WASM artifacts, including `xl3-wasm@0.2.1`, are
   ineligible for acceleration: `auto` uses JS, explicit `wasm` rejects

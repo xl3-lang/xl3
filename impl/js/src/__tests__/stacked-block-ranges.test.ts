@@ -291,6 +291,69 @@ describe('#124 CF / DV ranges follow a block that an earlier block moved', () =>
     });
   });
 
+  // ExcelJS holds a validation per cell, so a validation written as one
+  // range across blocks cannot be told from one written cell by cell. When
+  // the same validation runs on from a removed block onto a cell outside
+  // every block, it is one that reaches past the block, and its cells on
+  // the block's rows stay: removing them would leave a hole in the range.
+  it.each([
+    ['A:A', 0, 3],
+    ['A:A', 0, 0],
+    ['A:A', 3, 0],
+    ['A4:A8', 0, 3],
+    ['A4:A8', 3, 0],
+  ])('keeps a validation over %s whole when a block is removed (%i / %i)', async (range, a, b) => {
+    const run = (one: number, two: number) =>
+      render(
+        (s) => {
+          s.getCell('A1').value = '{{ @block A4:A4 }}';
+          s.getCell('A2').value = '{{ @block A7:A7 }}';
+          s.getCell('A3').value = '{{ @filter [Kind] = "one" }}';
+          s.getCell('A4').value = 'one {{ [Name] }}';
+          s.getCell('A5').value = 'sep';
+          s.getCell('A6').value = '{{ @filter [Kind] = "two" }}';
+          s.getCell('A7').value = 'two {{ [Name] }}';
+          s.getCell('A8').value = 'FOOTER';
+          const [from, to] = range === 'A:A' ? [1, 12] : [4, 8];
+          for (let row = from; row <= to; row++) {
+            s.getCell(row, 1).dataValidation = {
+              type: 'list',
+              allowBlank: true,
+              formulae: ['"x,y"'],
+            };
+          }
+        },
+        { one, two },
+      );
+    const rows = (await run(a, b)).dv['x,y']!.map((address) => Number(address.slice(1)));
+    // No cell the validation covered with one record in each block is
+    // left out: that is A1:A8 for the column, and A1:A4 for the range (a
+    // range in no block does not follow its footer down, ADR-0036).
+    const last = range === 'A:A' ? 8 : 4;
+    for (let row = 1; row <= last; row++) expect([row, rows.includes(row)]).toEqual([row, true]);
+    if (range !== 'A:A') expect(Math.max(...rows)).toBe(4);
+  });
+
+  it('removes a validation that ends with its removed block', async () => {
+    const out = await render(
+      (s) => {
+        stacked(['one', 'two'])(s);
+        // The same list on the first block's row and on the second block's
+        // row, but not on the separator between them.
+        for (const row of [4, 7]) {
+          s.getCell(row, 1).dataValidation = {
+            type: 'list',
+            allowBlank: true,
+            formulae: ['"same"'],
+          };
+        }
+      },
+      { one: 0, two: 2 },
+    );
+    expect(out.values).toMatchObject({ A1: 'sep one', A2: 'two A', A3: 'two B' });
+    expect(out.dv).toEqual({ same: ['A2', 'A3'] });
+  });
+
   it('moves the range of a horizontal block, without extending it', async () => {
     const out = await render(
       (s) => {
