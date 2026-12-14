@@ -350,17 +350,26 @@ On a sheet rendered with **more than one data block**:
    follow the cells below a block that grew or was removed (ADR-0036).
 5. Data validation follows the same rules cell by cell. A cell holds
    one validation. Where a validation placed by rule 2 meets one that
-   stayed under rule 4, the one that stayed keeps the cell.
+   stayed under rule 4, the one that stayed keeps the cell. A validation
+   on a removed block's rows that runs on, cell after cell in the same
+   column, onto a cell outside every block reaches past the block (a
+   whole-column validation, a range across the separator below). It is
+   not removed by rule 3; its cells stay as authored, so the range keeps
+   no hole where the cells below moved up.
 6. A rule formula is anchored to the first cell of the rule's range and
    is never rewritten (ADR-0046). A rule whose formula names a relative
    row, such as `$B2>100`, would test other rows than the author's once
    its range moved. Such a rule is exempt from rules 2 and 3 when
    `shift` is not 0 or its block was removed: it MUST be left exactly
    as authored. With `shift` = 0 it is extended in place, as on a sheet
-   with one block.
+   with one block. A `conditionalFormatting` element has one `sqref` for
+   all of its rules, so the exemption is the element's: one rule that
+   names a relative row keeps every rule of that element in place.
 
 A horizontal block (`@repeat right`) that a block above it moved takes
 rule 2 with `delta` = 0. Ranges are still not extended across columns.
+A horizontal block with no record is not removed from the sheet, so
+rule 3 does not apply to it: its ranges move with it under rule 2.
 
 On a sheet with **exactly one data block** nothing changes. In
 particular, a range on the rows of a single block that rendered no
@@ -375,11 +384,14 @@ amendment gives for the column test.
   address (xl3#124). A sweep per block in output order is not
   equivalent: a range that one block moved can land on the template
   rows of a later block and be taken for that block's own.
-- Output changes only on sheets with several blocks, in four ways: a
+- Output changes only on sheets with several blocks, in five ways: a
   moved block's ranges are on its records; a removed block's ranges are
   gone; a range in no block is no longer extended by a block that moved
-  onto its rows; and a validation on a lower block's template address no
-  longer stops the replication of the validation of the block above.
+  onto its rows; a validation on a lower block's template address no
+  longer stops the replication of the validation of the block above; and
+  a rule that names a relative row is no longer extended when its block
+  moved (before, a moved block of several template rows could still hold
+  the rule's template row, and the rule was extended by coincidence).
 - Rule 4 has a cost that this amendment does not remove. A range on a
   separator or a footer stays on its template address while its cell
   moves. When a moved block renders onto that address, the cell carries
@@ -388,6 +400,18 @@ amendment gives for the column test.
   validation under a growing block) appearing between blocks. Authors
   can avoid it with whole-column ranges or by keeping validations inside
   blocks.
+- Two shapes keep the defect this amendment is about. A constant rule
+  that shares its `conditionalFormatting` element with a rule that names
+  a relative row stays with that rule (rule 6); written as its own
+  element it moves. And a rule type whose formula the file derives from
+  the range's first cell (`containsText`, `timePeriod`) names a relative
+  row although the author wrote none (xl3#145).
+- The reference implementation's library holds a validation per cell
+  and does not keep the authored range. The test in rule 5 for "reaches
+  past the block" is therefore made on neighboring cells with an equal
+  validation. Two validations written separately, one on a removed
+  block's row and an equal one on the cell next to the block, are taken
+  for one range and the first is kept.
 - The rules are pinned by the reference implementation's own tests
   (`stacked-block-ranges.test.ts`): three stacked blocks with 0 to 3
   records each in both declaration orders, a multi-range `sqref`, ranges
