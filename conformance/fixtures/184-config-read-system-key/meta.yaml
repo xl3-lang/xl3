@@ -1,0 +1,5 @@
+description: "`{{ __config__[key] }}` reads a system key (name, description, source_sheet, output_file_pattern) the same way it reads an author-defined row."
+spec_section: evaluation.md "Template Configuration"; ADR-0056
+spec_version: "0.1"
+tags: [adr-0056, config, reserved-sheet]
+verified_by: [hand]

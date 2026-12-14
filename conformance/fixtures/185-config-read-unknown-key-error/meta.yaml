@@ -1,0 +1,7 @@
+description: "Reading a `__config__` key that is neither a system key nor a declared row raises xl3/expression/unknown-name instead of rendering empty."
+spec_section: evaluation.md "Template Configuration"; ADR-0056
+spec_version: "0.1"
+tags: [adr-0056, config, reserved-sheet, error]
+verified_by: [hand]
+expected_error: 'Unknown `__config__` key `ghost`'
+expected_error_code: 'xl3/expression/unknown-name'

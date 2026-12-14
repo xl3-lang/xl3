@@ -1,10 +1,10 @@
 # Conformance dashboard
 
-_Generated 2026-12-11T01:28:26.038Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
+_Generated 2026-12-14T06:11:16.971Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
 
 ## Reference implementation
 
-**xl3-js** 1.0.0-rc.3 — 181/181 pass (100.0%); 0 fail, 0 error, 0 skip
+**xl3-js** 1.0.0-rc.3 — 193/193 pass (100.0%); 0 fail, 0 error, 0 skip
 
 ## External implementations
 
@@ -54,7 +54,10 @@ _Generated 2026-12-11T01:28:26.038Z by `conformance/scripts/dashboard.mjs`. Do n
 | ADR-0046 | 2 | 2 | 0 | 0 | 0 |
 | ADR-0047 | 1 | 1 | 0 | 0 | 0 |
 | ADR-0050 | 3 | 3 | 0 | 0 | 0 |
+| ADR-0056 | 3 | 3 | 0 | 0 | 0 |
 | ADR-0058 | 1 | 1 | 0 | 0 | 0 |
+| ADR-0059 | 4 | 4 | 0 | 0 | 0 |
+| ADR-0064 | 5 | 5 | 0 | 0 | 0 |
 | ADR-0066 | 9 | 9 | 0 | 0 | 0 |
 | ADR-0067 | 4 | 4 | 0 | 0 | 0 |
 | ADR-0068 | 5 | 5 | 0 | 0 | 0 |
@@ -250,6 +253,18 @@ _Generated 2026-12-11T01:28:26.038Z by `conformance/scripts/dashboard.mjs`. Do n
 | 180-sheet-group-per-template | pass | — | — |
 | 182-formula-reference-adjustment | pass | — | — |
 | 183-formula-sheet-reference-rejected | pass | — | — |
+| 184-config-read-system-key | pass | — | — |
+| 185-config-read-unknown-key-error | pass | — | — |
+| 186-inputs-read-unknown-name-error | pass | — | — |
+| 187-aggregate-literal-arg-error | pass | — | — |
+| 188-aggregate-expression-arg-error | pass | — | — |
+| 189-count-zero-arg-valid | pass | — | — |
+| 190-count-literal-arg-error | pass | — | — |
+| 191-coerce-scientific-notation | pass | — | — |
+| 192-coerce-hex-prefix-rejected | pass | — | — |
+| 193-coerce-infinity-rejected | pass | — | — |
+| 194-coerce-leading-plus-rejected | pass | — | — |
+| 195-coerce-trailing-text-rejected | pass | — | — |
 
 ## How to add a port
 

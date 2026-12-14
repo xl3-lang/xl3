@@ -64,15 +64,12 @@ const INFORMATIONAL_ADRS = new Set([
   '0053', // mixed-text error sentinel propagation
   '0054', // bare name in cell context
   '0055', // directive integer bounds (positive_integer)
-  '0056', // reserved sheet read policy (__config__ system keys)
   '0057', // __lists__ misuse error code
   '0058', // @subtotal row composition
-  '0059', // aggregate argument shape
   '0060', // XLOOKUP value / fallback arg rules
   '0061', // source name lexical disambiguation
   '0062', // __inputs__ default empty string semantics
   '0063', // __inputs__ options pipe-split rules
-  '0064', // string→number coercion scope
   '0065', // @source default explicit form
   // ADR-0070 — proposed / impl-pending. #54(A) derived columns: doc-only
   // design ahead of implementation, so no covering fixture yet. Remove

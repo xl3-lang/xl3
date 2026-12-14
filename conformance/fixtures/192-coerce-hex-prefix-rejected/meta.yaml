@@ -1,0 +1,7 @@
+description: 'Source text with a hex prefix ("0x10") does not coerce to a number; arithmetic raises xl3/eval/operand-coercion.'
+spec_section: language.md "Arithmetic"; ADR-0064
+spec_version: "0.1"
+tags: [adr-0064, operator, coercion, error]
+verified_by: [hand]
+expected_error: '0x10'
+expected_error_code: 'xl3/eval/operand-coercion'

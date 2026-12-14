@@ -1,0 +1,7 @@
+description: "Reading an `__inputs__` name that no row declares raises xl3/expression/unknown-name, even when other inputs are declared."
+spec_section: ADR-0056 "Diagnostic clarity"
+spec_version: "0.1"
+tags: [adr-0056, inputs, reserved-sheet, error]
+verified_by: [hand]
+expected_error: 'Unknown `__inputs__` reference `ghost`'
+expected_error_code: 'xl3/expression/unknown-name'
