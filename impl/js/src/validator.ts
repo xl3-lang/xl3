@@ -40,7 +40,11 @@ interface SourceContract {
 interface ContractBuildResult {
   contract: InputContract;
   diagnostics: ValidationDiagnostic[];
+  /** The first template cell that requires a column, by `columnKey`. */
+  cells: Map<string, string>;
 }
+
+const columnKey = (source: string, column: string) => `${source}\u0000${column}`;
 
 interface ExpressionContext {
   activeSource: string;
@@ -124,9 +128,14 @@ export function assertSourceColumns(
   );
   const missing = compareContractToSchemas(built.contract, schemas)[0];
   if (missing) {
+    // `cell:<sheet>!<address>`, written like the location of an evaluation error.
+    const cell = built.cells.get(columnKey(missing.source!, missing.column!));
+    const at = cell
+      ? ` (at sheet "${cell.slice(5, cell.lastIndexOf('!'))}" cell ${cell.slice(cell.lastIndexOf('!') + 1)})`
+      : '';
     throw xtlError(
       'xl3/source/unknown-column',
-      `Column "${missing.column}" does not exist in source "${missing.source}"`,
+      `Column "${missing.column}" does not exist in source "${missing.source}"${at}`,
     );
   }
 }
@@ -155,6 +164,7 @@ function buildInputContract(
   const contracts = new Map<string, SourceContract>();
   const requirements = new Map<string, Set<string>>();
   const diagnostics: ValidationDiagnostic[] = [];
+  const cells = new Map<string, string>();
 
   const addSource = (name: string, sheet: string, sourceTable?: string) => {
     contracts.set(name, {
@@ -185,6 +195,8 @@ function buildInputContract(
       return;
     }
     requirements.get(source)!.add(trimmed);
+    const key = columnKey(source, trimmed);
+    if (location?.startsWith('cell:') && !cells.has(key)) cells.set(key, location);
   };
 
   const requireGroupColumns = (pattern: string, keys: string[], location?: string) => {
@@ -238,7 +250,7 @@ function buildInputContract(
     requiredColumns: [...(requirements.get(contract.name) ?? [])],
   }));
 
-  return { contract: { sources }, diagnostics };
+  return { contract: { sources }, diagnostics, cells };
 }
 
 function collectBlockDirectiveRequirements(
