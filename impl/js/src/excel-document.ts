@@ -589,10 +589,13 @@ export function deleteEmptyBlockRows(
       merge.right,
     );
   }
+  // Height and outline level are the whole row's. A moved row brings the
+  // ones it has; one that has none leaves the target row's alone, which a
+  // block beside it may have set.
   for (const row of rowMetadata) {
     const target = sheet.getRow(row.row);
-    target.height = row.height;
-    target.outlineLevel = row.outlineLevel;
+    if (row.height !== undefined) target.height = row.height;
+    if (row.outlineLevel > 0) target.outlineLevel = row.outlineLevel;
   }
 }
 
