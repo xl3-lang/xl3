@@ -455,6 +455,147 @@ function sameStyle(a: unknown, b: unknown): boolean {
   );
 }
 
+type BlockRectangle = Pick<
+  DataBlock,
+  'startRow' | 'endRow' | 'templateColStart' | 'templateColEnd'
+>;
+
+/**
+ * Apply all empty-block deletions to the final rendered layout at once.
+ * Deleting one block at a time can move a footer or another block through a
+ * still-present template that is also scheduled for deletion. Only surviving
+ * cells, merges, and rendered block footprints can collide in the final plan.
+ */
+export function deleteEmptyBlockRows(
+  sheet: ExcelJS.Worksheet,
+  deletions: readonly { block: BlockRectangle; movingBlocks: readonly BlockRectangle[] }[],
+  survivingBlocks: readonly BlockRectangle[],
+): void {
+  const inside = (row: number, col: number, block: BlockRectangle) =>
+    row >= block.startRow &&
+    row <= block.endRow &&
+    col >= block.templateColStart &&
+    col <= block.templateColEnd;
+  const targetRow = (row: number, col: number): number | null => {
+    if (deletions.some(({ block }) => inside(row, col, block))) return null;
+    let target = row;
+    for (const { block, movingBlocks } of deletions) {
+      if (
+        row > block.endRow &&
+        movingBlocks.some(
+          (owner) =>
+            row >= owner.startRow && col >= owner.templateColStart && col <= owner.templateColEnd,
+        )
+      )
+        target -= block.endRow - block.startRow + 1;
+    }
+    return target;
+  };
+
+  const merges = (sheet.model.merges ?? []).flatMap((ref) => {
+    const rect = decodeMerge(ref as string);
+    return rect ? [{ ...rect, target: targetRow(rect.top, rect.left) }] : [];
+  });
+  const mergesByMaster = new Map(merges.map((m) => [`${m.top},${m.left}`, m]));
+  const occupied = new Map<string, string>();
+  const reserve = (row: number, col: number, sourceRow: number) => {
+    const target = `${row},${col}`;
+    const source = `${sourceRow},${col}`;
+    const previous = occupied.get(target);
+    if (row < 1 || (previous !== undefined && previous !== source)) {
+      throw xtlError(
+        'xl3/block/overlap',
+        `Removing empty blocks would overwrite ${sheet.name}!${sheet.getColumn(col).letter}${row}`,
+      );
+    }
+    occupied.set(target, source);
+  };
+  const cells: {
+    row: number;
+    col: number;
+    target: number | null;
+    value: ExcelJS.CellValue;
+    style: Partial<ExcelJS.Style>;
+  }[] = [];
+  sheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
+    row.eachCell({ includeEmpty: true }, (cell, col) => {
+      if (cell.value === null && !cell.isMerged && Object.keys(cell.style).length === 0) return;
+      const merge = cell.isMerged
+        ? mergesByMaster.get(`${cell.master.row},${cell.master.col}`)
+        : undefined;
+      const target = merge
+        ? merge.target === null
+          ? null
+          : merge.target + rowNumber - merge.top
+        : targetRow(rowNumber, col);
+      if (target !== null) reserve(target, col, rowNumber);
+      if (target !== rowNumber) {
+        cells.push({
+          row: rowNumber,
+          col,
+          target,
+          value: cell.isMerged && cell.master.address !== cell.address ? null : cell.value,
+          style: cloneMetadata(cell.style),
+        });
+      }
+    });
+  });
+
+  // Reserve even empty template cells: a surviving block must not capture a
+  // stationary side value/style/merge simply because its own cell was blank.
+  // These rectangles include every row produced by the preceding expansion.
+  const rowMetadata: { row: number; height: ExcelJS.Row['height']; outlineLevel: number }[] = [];
+  for (const block of survivingBlocks) {
+    for (let row = block.startRow; row <= block.endRow; row++) {
+      const target = targetRow(row, block.templateColStart);
+      if (target === null) continue;
+      if (target !== row) {
+        const original = sheet.getRow(row);
+        rowMetadata.push({
+          row: target,
+          height: original.height,
+          outlineLevel: original.outlineLevel ?? 0,
+        });
+      }
+      for (let col = block.templateColStart; col <= block.templateColEnd; col++) {
+        reserve(target, col, row);
+      }
+    }
+  }
+
+  // Validate the complete plan before changing the worksheet. Merge slaves
+  // follow their master's ownership, including slaves outside its columns.
+  for (const merge of merges) {
+    if (merge.target === merge.top) continue;
+    sheet.unMergeCells(merge.top, merge.left, merge.bottom, merge.right);
+  }
+  for (const cell of cells) {
+    const original = sheet.getCell(cell.row, cell.col);
+    original.value = null;
+    original.style = {};
+  }
+  for (const cell of cells) {
+    if (cell.target === null) continue;
+    const target = sheet.getCell(cell.target, cell.col);
+    target.value = cell.value;
+    target.style = cell.style;
+  }
+  for (const merge of merges) {
+    if (merge.target === null || merge.target === merge.top) continue;
+    sheet.mergeCells(
+      merge.target,
+      merge.left,
+      merge.target + merge.bottom - merge.top,
+      merge.right,
+    );
+  }
+  for (const row of rowMetadata) {
+    const target = sheet.getRow(row.row);
+    target.height = row.height;
+    target.outlineLevel = row.outlineLevel;
+  }
+}
+
 /** Remove a vertical block, retaining stationary columns outside its dependent blocks. */
 export function deleteBlockRows(
   sheet: ExcelJS.Worksheet,

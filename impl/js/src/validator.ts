@@ -23,8 +23,6 @@ import type {
 } from './types.js';
 
 const VAR_PATTERN = /\{\{\s*(.+?)\s*\}\}/g;
-const BARE_FIELD_RE = /(?<!\w)\[([^\]\r\n]+)\]/g;
-const SOURCE_FIELD_RE = /\b([A-Za-z][A-Za-z0-9_]*)\[([^\]\r\n]+)\]/g;
 const SOURCE_CELL_RE = /sourceCell\s+"([^"]+)"\s+"([^"]+)"/g;
 
 const JSON_WIRE_VERSION = 'xl3-source-json/0.1';
@@ -334,13 +332,8 @@ function collectExpressionRequirements(
   requireColumn: (source: string, column: string, location?: string) => void,
   diagnostics: ValidationDiagnostic[],
 ): void {
-  const masked = maskStringLiterals(expr);
-
-  for (const match of masked.matchAll(SOURCE_FIELD_RE)) {
-    requireColumn(match[1]!, match[2]!.trim(), ctx.location);
-  }
-  for (const match of masked.matchAll(BARE_FIELD_RE)) {
-    requireColumn(ctx.activeSource, match[1]!.trim(), ctx.location);
+  for (const reference of columnReferences(expr)) {
+    requireColumn(reference.source ?? ctx.activeSource, reference.column, ctx.location);
   }
 
   const normalized = normalizeTemplate(`{{ ${expr} }}`, new Set());
@@ -626,28 +619,32 @@ function templateCellText(value: ExcelJS.CellValue): string {
   return String(value);
 }
 
-function maskStringLiterals(expr: string): string {
-  let masked = '';
-  let inString = false;
-  let inColumn = false;
-  for (const char of expr) {
-    // A bracketed column name is opaque, including any quote characters.
-    // Quotes only delimit string literals outside a column reference.
-    if (inColumn) {
-      masked += char;
-      if (char === ']') inColumn = false;
-    } else if (inString) {
-      if (char === '"') {
-        masked += char;
-        inString = false;
-      }
-    } else {
-      masked += char;
-      if (char === '[') inColumn = true;
-      else if (char === '"') inString = true;
+function* columnReferences(expr: string): Generator<{ source?: string; column: string }> {
+  for (let i = 0; i < expr.length; i++) {
+    if (expr[i] === '"') {
+      // ADR-0028 has no string escapes. References inside a literal are text.
+      const end = expr.indexOf('"', i + 1);
+      i = end === -1 ? expr.length : end;
+      continue;
     }
+    if (expr[i] !== '[') continue;
+    const end = expr.indexOf(']', i + 1);
+    if (end === -1) break;
+
+    let start = i;
+    while (start > 0 && /\w/.test(expr[start - 1]!)) start--;
+    const prefix = expr.slice(start, i);
+    const column = expr.slice(i + 1, end);
+    // Source names are letter-led; __config__/__inputs__/__lists__ are
+    // reserved dictionaries, not source schemas. Consume their keys too.
+    if (column && !/[\r\n]/.test(column)) {
+      if (!prefix) yield { column };
+      else if (/^[A-Za-z][A-Za-z0-9_]*$/.test(prefix)) yield { source: prefix, column };
+    }
+    // A header is opaque through its first ']': another '[' or a quote
+    // inside it must never start a second reference or a string literal.
+    i = end;
   }
-  return masked;
 }
 
 function dedupeDiagnostics(diagnostics: ValidationDiagnostic[]): ValidationDiagnostic[] {

@@ -29,6 +29,7 @@ import type { SourceData } from './reader.js';
 import {
   ExcelJsWorkbookDocument,
   deleteBlockRows,
+  deleteEmptyBlockRows,
   detachOutsideMerges,
   extendRangesForExpansion,
   removeRowsFromRanges,
@@ -341,8 +342,41 @@ export class Renderer {
       const renderBlocks = adjustedBlocks
         .map((block, index) => ({ block, rows: blockRows[index]! }))
         .sort((a, b) => a.block.startRow - b.block.startRow);
+      const emptyBlocks = renderBlocks.filter(
+        ({ block, rows }) => block.direction !== 'right' && rows.length === 0,
+      );
+      const deleteTogether = emptyBlocks.length > 1;
+
+      // Keep the authored dependency graph even while block coordinates move.
+      // An empty block still owns the columns that connect its predecessors to
+      // its successors and footer. It must not disappear from that graph.
+      const collectMovingBlocks = (block: DataBlock, index: number) => {
+        const moving = [block];
+        for (const { block: later } of renderBlocks.slice(index + 1)) {
+          if (
+            moving.some(
+              (prior) =>
+                prior.endRow < later.startRow &&
+                prior.templateColEnd >= later.templateColStart &&
+                later.templateColEnd >= prior.templateColStart,
+            )
+          )
+            moving.push(later);
+        }
+        return moving;
+      };
+      const movingByBlock = new Map(
+        deleteTogether
+          ? renderBlocks.map(({ block }, index) => [block, collectMovingBlocks(block, index)])
+          : [],
+      );
+      const renderedHeights = new Map<DataBlock, number>();
 
       for (const [index, { block, rows: filteredRows }] of renderBlocks.entries()) {
+        // Expand surviving blocks before planning any deletions. Otherwise a
+        // temporary upward move can hit a side cell that a preceding expansion
+        // would have kept clear. All empty regions are removed together below.
+        if (deleteTogether && block.direction !== 'right' && filteredRows.length === 0) continue;
         const staticCtx = this.buildStaticContext(
           fileKey,
           { ...sg, rows: filteredRows },
@@ -356,19 +390,7 @@ export class Renderer {
           // preserving its other columns in place would split its template.
           // The same ownership extends to its column footers. Disjoint columns,
           // and side cells above the downstream block, remain stationary.
-          const movingBlocks = [block];
-          for (const { block: later } of renderBlocks.slice(index + 1)) {
-            if (
-              movingBlocks.some(
-                (prior) =>
-                  prior.endRow < later.startRow &&
-                  prior.templateColEnd >= later.templateColStart &&
-                  later.templateColEnd >= prior.templateColStart,
-              )
-            ) {
-              movingBlocks.push(later);
-            }
-          }
+          const movingBlocks = movingByBlock.get(block) ?? collectMovingBlocks(block, index);
           const movesCell = (row: number, col: number) =>
             movingBlocks.some(
               (owner) =>
@@ -397,13 +419,30 @@ export class Renderer {
               block.source,
               block,
               movesCell,
+              deleteTogether,
             );
+            renderedHeights.set(block, block.endRow - block.startRow + 1 + delta);
           }
           for (const later of movingBlocks.slice(1)) {
             later.startRow += delta;
             later.endRow += delta;
           }
         }
+      }
+      if (deleteTogether) {
+        deleteEmptyBlockRows(
+          sheet,
+          emptyBlocks.map(({ block }) => ({ block, movingBlocks: movingByBlock.get(block)! })),
+          renderBlocks
+            .filter(({ rows }) => rows.length > 0)
+            .map(({ block }) => ({
+              ...block,
+              endRow:
+                block.startRow +
+                (renderedHeights.get(block) ?? block.endRow - block.startRow + 1) -
+                1,
+            })),
+        );
       }
     } else {
       // The declared block owns its full rectangle, including rows without
@@ -482,6 +521,7 @@ export class Renderer {
     activeSource = 'default',
     block?: DataBlock,
     movesCell?: (row: number, col: number) => boolean,
+    includeStyledOutside = false,
   ): number {
     // ADR-0038 dispatch: a block carrying a `@group` directive or
     // any @subtotal rows takes the grouped emission path.
@@ -498,6 +538,7 @@ export class Renderer {
         subtotalOffsets,
         block,
         movesCell,
+        includeStyledOutside,
       );
     }
     if (subtotalOffsets.length > 0) {
@@ -591,10 +632,11 @@ export class Renderer {
       // slaves would corrupt the merge by putting a stray value at
       // the original row while the merge structure moved with the
       // master. Skip merge-slaves whose master is inside the block.
-      sheet.eachRow({ includeEmpty: false }, (row, r) => {
+      sheet.eachRow({ includeEmpty: includeStyledOutside }, (row, r) => {
         if (r < insertPoint) return;
-        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        row.eachCell({ includeEmpty: includeStyledOutside }, (cell, colNumber) => {
           if (movesWithBlock(r, colNumber)) return;
+          if (cell.value === null && Object.keys(cell.style).length === 0) return;
           // Skip merge-slaves whose master is inside the block's
           // col-range — they follow the master via the merge
           // preservation pass.
@@ -719,6 +761,7 @@ export class Renderer {
     subtotalOffsets: number[],
     block?: DataBlock,
     movesCell?: (row: number, col: number) => boolean,
+    includeStyledOutside = false,
   ): number {
     const templateRowCount = st.dataEndRow - st.dataStartRow + 1;
 
@@ -824,10 +867,11 @@ export class Renderer {
           : st.dataStartRow + totalOutputRows; // splice delete
       // See renderDataRows for why eachRow + row-number gate is used
       // instead of `actualRowCount` (sparse-row coverage).
-      sheet.eachRow({ includeEmpty: false }, (row, r) => {
+      sheet.eachRow({ includeEmpty: includeStyledOutside }, (row, r) => {
         if (r < firstShiftRow) return;
-        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        row.eachCell({ includeEmpty: includeStyledOutside }, (cell, colNumber) => {
           if (movesWithBlock(r, colNumber)) return;
+          if (cell.value === null && Object.keys(cell.style).length === 0) return;
           // A slave follows its moving master. Clearing its shifted address
           // during outside restoration would erase that master's footer value.
           if (cell.isMerged && movesWithBlock(Number(cell.master.row), Number(cell.master.col)))

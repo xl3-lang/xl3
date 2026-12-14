@@ -62,6 +62,8 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 - **Stacked blocks retain all records regardless of declaration order or
   partial column overlap** (#166, #167). Downstream blocks and their
   footers move together; independent side cells remain stationary.
+  Multiple empty blocks are removed together, avoiding temporary collisions
+  with another block that is also being deleted.
   Zero-row removal rejects collisions with stationary side cells instead
   of overwriting them.
   Grouped expansion also preserves merged footer values instead of
@@ -74,6 +76,8 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   rows** (#189). Missing join, filter, sort, group, aggregate, and lookup
   columns raise `xl3/source/unknown-column` instead of silently dropping
   records or producing a zero total. Preview keeps its diagnostics policy.
+  A column name containing `[` is read as one header token, so a name such
+  as `S[Amount` is not mistaken for a reference into source `S`.
 
 - Sparse footer and formatting-only rows retain their `outlineLevel` when
   rows are inserted or deleted, including after XLSX serialization (#171).
