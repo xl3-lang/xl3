@@ -233,3 +233,47 @@ describe('conversion checks declared headers without a separate validation call 
     });
   });
 });
+
+// The check runs before rendering, so it cannot rely on the cell that
+// evaluation would have failed in. It still names that cell, as the
+// evaluation-time error did: a template can hold the typo in one cell of many.
+describe('a missing column is reported with the cell that names it', () => {
+  for (const kind of ['json', 'xlsx'] as const) {
+    it.each([false, true])(`${kind} source, empty=%s`, async (empty) => {
+      const rows = [
+        ['{{ [Key] }}', 'Label'],
+        ['{{ [ID] }}', '{{ [Missing] }}'],
+      ];
+      await expect(convertSource(kind, await template(rows), source(empty))).rejects.toMatchObject({
+        code: 'xl3/source/unknown-column',
+        message: 'Column "Missing" does not exist in source "default" (at sheet "Report" cell B2)',
+      });
+    });
+  }
+
+  it('names the first cell when several cells name the column', async () => {
+    const rows = [['{{ S[Nope] }}'], ['{{ S[Nope] }}']];
+    await expect(convertSource('json', await template(rows), source())).rejects.toMatchObject({
+      message: 'Column "Nope" does not exist in source "S" (at sheet "Report" cell A1)',
+    });
+  });
+
+  it('names no cell for a column that only a file name pattern requires', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('__config__').addRow(['output_file_pattern', '{{ [Region] }}.xlsx']);
+    workbook.addWorksheet('Report').addRows([['{{ [Key] }}']]);
+    await expect(
+      convertJson(
+        (await workbook.xlsx.writeBuffer()) as ArrayBuffer,
+        {
+          version: 'xl3-source-json/0.1',
+          sources: { default: { headers: ['Key'], rows: [['a']] } },
+        },
+        { engine: 'js' },
+      ),
+    ).rejects.toMatchObject({
+      code: 'xl3/source/unknown-column',
+      message: 'Column "Region" does not exist in source "default"',
+    });
+  });
+});
