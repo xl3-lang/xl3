@@ -144,16 +144,16 @@ maintained downstream.
   specific reason (e.g., "produced Infinity" vs "leading `+` not
   allowed") for clearer author diagnostics.
 - Conformance fixture additions:
-  - `180-coerce-scientific-notation` — `"1e5" + 1` evaluates to
+  - `191-coerce-scientific-notation` — `"1e5" + 1` evaluates to
     100001.
-  - `181-coerce-hex-prefix-rejected` — `"0x10" + 1` raises
+  - `192-coerce-hex-prefix-rejected` — `"0x10" + 1` raises
     `xl3/eval/operand-coercion` (Excel does not accept hex
     prefixes).
-  - `182-coerce-infinity-rejected` — `"Infinity" + 1` raises
+  - `193-coerce-infinity-rejected` — `"Infinity" + 1` raises
     `xl3/eval/operand-coercion`.
-  - `183-coerce-leading-plus-rejected` — `"+5" + 1` raises
+  - `194-coerce-leading-plus-rejected` — `"+5" + 1` raises
     `xl3/eval/operand-coercion`.
-  - `184-coerce-trailing-text-rejected` — `"5px" + 1` raises
+  - `195-coerce-trailing-text-rejected` — `"5px" + 1` raises
     `xl3/eval/operand-coercion`.
 - No new error code.
 

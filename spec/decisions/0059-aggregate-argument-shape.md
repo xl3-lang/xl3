@@ -106,12 +106,15 @@ demand; until then, reject.
   fix is one upstream helper column or a separate cell expression.
 - One new error code added to ADR-0015 catalog and snapshot.
 - Conformance fixture additions:
-  - `163-aggregate-literal-arg-error` — `{{ SUM(1) }}` raises
+  - `187-aggregate-literal-arg-error` — `{{ SUM(1) }}` raises
     `xl3/eval/bad-aggregate-arg`.
-  - `164-aggregate-expression-arg-error` — `{{ SUM([a] + [b]) }}`
+  - `188-aggregate-expression-arg-error` — `{{ SUM([a] + [b]) }}`
     raises the same.
-  - `165-count-zero-arg-valid` — `{{ COUNT() }}` returns the row
+  - `189-count-zero-arg-valid` — `{{ COUNT() }}` returns the row
     count (regression guard).
+  - `190-count-literal-arg-error` — `{{ COUNT("a") }}` raises
+    `xl3/eval/bad-aggregate-arg`; a quoted name is not a column
+    reference.
 
 ## References
 
