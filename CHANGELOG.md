@@ -46,6 +46,12 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- **Strings order by Unicode code point** (#192). Comparison operators,
+  `@filter` and `@sort` compared strings by UTF-16 code unit, which puts
+  a character outside the Basic Multilingual Plane, such as an emoji,
+  before U+E000–U+FFFF: `"😀" > "Ｚ"` was false and `@sort` put `😀`
+  first. Strings now compare by code point as ADR-0009 rule 5 requires;
+  numbers, Booleans, dates, empty values and equality are unchanged.
 - **A formula cell with no formula text reads its cached value** (#208).
   A data table master (`<f t="dataTable">`) and a shared-formula cell
   whose master is missing were read as `[object Object]`, and as a

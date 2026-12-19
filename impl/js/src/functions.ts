@@ -164,9 +164,37 @@ export function compareValues(a: unknown, b: unknown, where = 'A comparison'): -
     return ta < tb ? -1 : ta > tb ? 1 : 0;
   }
 
-  const sa = canonicalString(a);
-  const sb = canonicalString(b);
-  return sa < sb ? -1 : sa > sb ? 1 : 0;
+  return compareCodePoints(canonicalString(a), canonicalString(b));
+}
+
+/**
+ * Orders two strings by Unicode code point (ADR-0009 rule 5). JavaScript's
+ * `<` compares UTF-16 code units instead, which puts a supplementary
+ * character (`😀`, U+1F600, stored as U+D83D U+DE00) before U+E000–U+FFFF
+ * (`Ｚ`, U+FF3A) (#192). The two orders differ only there, so only the
+ * first code unit that differs is looked at again as a code point.
+ */
+export function compareCodePoints(a: string, b: string): -1 | 0 | 1 {
+  if (a === b) return 0;
+  const length = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < length && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  if (i === length) return a.length < b.length ? -1 : 1;
+  // A difference in the second half of a surrogate pair belongs to the
+  // code point that starts one unit earlier. After a lone high surrogate
+  // in both, that code point is the same and the difference is at `i`.
+  let ca = a.codePointAt(i)!;
+  let cb = b.codePointAt(i)!;
+  if (i > 0 && isHighSurrogate(a.charCodeAt(i - 1))) {
+    const pa = a.codePointAt(i - 1)!;
+    const pb = b.codePointAt(i - 1)!;
+    if (pa !== pb) [ca, cb] = [pa, pb];
+  }
+  return ca < cb ? -1 : 1;
+}
+
+function isHighSurrogate(unit: number): boolean {
+  return unit >= 0xd800 && unit <= 0xdbff;
 }
 
 /**
