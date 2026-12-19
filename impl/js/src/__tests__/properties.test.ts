@@ -145,9 +145,10 @@ describe('properties — value model invariants', () => {
   });
 });
 
-// Characters from ASCII letters, U+E000-U+FFFF and the supplementary
-// planes: the ranges where UTF-16 unit order and code-point order
-// disagree. Letters only, length >= 1, so no string is empty or
+// Characters from ASCII letters, Hangul below the surrogate block,
+// U+E000-U+FFFF, the supplementary planes and the boundaries between
+// them: where UTF-16 unit order and code-point order disagree. No
+// whitespace or digits, length >= 1, so no string is empty or
 // number-like and every pair reaches compareValues's string branch.
 function randomText(rng: () => number): string {
   const length = 1 + Math.floor(rng() * 4);
@@ -156,8 +157,14 @@ function randomText(rng: () => number): string {
     const range = pick(rng, [
       [0x41, 0x5a],
       [0x61, 0x7a],
+      [0xac00, 0xd7a3],
       [0xe000, 0xffff],
       [0x10000, 0x10ffff],
+      [0xd7ff, 0xd7ff],
+      [0xe000, 0xe000],
+      [0xffff, 0xffff],
+      [0x10000, 0x10000],
+      [0x10ffff, 0x10ffff],
     ]);
     s += String.fromCodePoint(range[0]! + Math.floor(rng() * (range[1]! - range[0]! + 1)));
   }
@@ -202,7 +209,13 @@ describe('properties — text order (ADR-0009)', () => {
     for (let i = 0; i < length; i++) {
       const high = pick(rng, [0xd800, 0xd801, 0xdbff]);
       const low = pick(rng, [0xdc00, 0xdfff]);
-      const units = pick(rng, [[high], [low], [high, low], [pick(rng, [0xe000, 0xffff])], [0x61]]);
+      const units = pick(rng, [
+        [high],
+        [low],
+        [high, low],
+        [pick(rng, [0xe000, 0xe400, 0xffff])],
+        [0x61],
+      ]);
       s += String.fromCharCode(...units);
     }
     return s;
