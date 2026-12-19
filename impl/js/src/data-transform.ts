@@ -59,7 +59,7 @@ function evalFilter(
 
   // ADR-0009: shared comparison algorithm pins =, !=, >, <, >=, <= for
   // both IF and @filter to the same rules.
-  const cmp = compareValues(rawValue, filter.value);
+  const cmp = compareValues(rawValue, filter.value, `@filter "${filter.op}"`);
   switch (filter.op) {
     case '=':
       return cmp === 0;

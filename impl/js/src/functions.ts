@@ -1,5 +1,5 @@
 import type { Row } from './types.js';
-import { xtlError } from './error-codes.js';
+import { xtlError, type XtlError } from './error-codes.js';
 import { normalizeFiniteValue } from './value-validity.js';
 
 // ADR-0025: marker for an Excel-style error cell value produced by
@@ -116,9 +116,30 @@ function canonicalDateString(d: Date): string {
   return `${date}T${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+/** True for a number outside the finite range: a result that overflowed. */
+function isOverflow(v: unknown): v is number {
+  return typeof v === 'number' && !Number.isFinite(v);
+}
+
+/**
+ * ADR-0009 (amended 2026-12-19): an overflowed result is written as an
+ * empty cell, stringifies to "" and is empty to IFEMPTY and ISBLANK, but
+ * any operation that reads it as a number, compares it or tests it as a
+ * condition rejects it (#209, #218). The message names the way out.
+ */
+function overflowError(where: string): XtlError {
+  return xtlError(
+    'xl3/eval/operand-coercion',
+    `${where} received a result that overflowed the number range. ` +
+      'An overflowed result can only be written as an empty cell; ' +
+      'to use it in an expression, replace it first with IFEMPTY(value, fallback)',
+  );
+}
+
 // ADR-0009: shared comparison algorithm used by IF, @filter, and @sort.
-// Returns -1, 0, or +1.
-export function compareValues(a: unknown, b: unknown): -1 | 0 | 1 {
+// Returns -1, 0, or +1. `where` names the operator for the overflow error.
+export function compareValues(a: unknown, b: unknown, where = 'A comparison'): -1 | 0 | 1 {
+  if (isOverflow(a) || isOverflow(b)) throw overflowError(where);
   const aEmpty = isEmpty(a);
   const bEmpty = isEmpty(b);
   if (aEmpty && bEmpty) return 0;
@@ -301,11 +322,7 @@ const COERCIBLE_NUMBER_RE = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 function toNumberOrThrow(v: unknown, op: string): number {
   if (typeof v === 'number') {
     if (Number.isFinite(v)) return v;
-    throw xtlError(
-      'xl3/eval/operand-coercion',
-      `Operator "${op}" received a result that overflowed the number range; ` +
-        'an overflowed result can only be written as an empty cell, not used in arithmetic',
-    );
+    throw overflowError(`Operator "${op}"`);
   }
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (isEmpty(v)) return 0;
@@ -364,7 +381,10 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
   },
   concat: (...parts) => parts.map((p) => canonicalString(p)).join(''),
 
-  IF: (condition, trueValue, falseValue) => (isTruthy(condition) ? trueValue : falseValue),
+  IF: (condition, trueValue, falseValue) => {
+    if (isOverflow(condition)) throw overflowError('The IF() condition');
+    return isTruthy(condition) ? trueValue : falseValue;
+  },
 
   IFEMPTY: (v, def) => (isEmpty(v) ? def : v),
 
@@ -443,6 +463,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     assertField(arr, returnCol);
     // ADR-0009: the first row whose lookup column compares equal — an
     // empty lookup value matches the first empty cell.
+    if (isOverflow(lookupValue)) throw overflowError('The XLOOKUP() lookup value');
     const matched = getOrBuildLookupIndex(arr, lookupCol).find(lookupValue);
     if (matched) return matched[returnCol] ?? '';
     if (hasFallback) return fallback;
@@ -627,6 +648,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
       );
     }
     for (let i = 0; i < args.length; i += 2) {
+      if (isOverflow(args[i])) throw overflowError(`IFS() condition ${i / 2 + 1}`);
       if (isTruthy(args[i])) return args[i + 1];
     }
     throw xtlError(
@@ -695,12 +717,12 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
   },
 
   // ADR-0009: shared comparison algorithm.
-  eq: (a, b) => compareValues(a, b) === 0,
-  ne: (a, b) => compareValues(a, b) !== 0,
-  gt: (a, b) => compareValues(a, b) > 0,
-  ge: (a, b) => compareValues(a, b) >= 0,
-  lt: (a, b) => compareValues(a, b) < 0,
-  le: (a, b) => compareValues(a, b) <= 0,
+  eq: (a, b) => compareValues(a, b, 'Operator "="') === 0,
+  ne: (a, b) => compareValues(a, b, 'Operator "!="') !== 0,
+  gt: (a, b) => compareValues(a, b, 'Operator ">"') > 0,
+  ge: (a, b) => compareValues(a, b, 'Operator ">="') >= 0,
+  lt: (a, b) => compareValues(a, b, 'Operator "<"') < 0,
+  le: (a, b) => compareValues(a, b, 'Operator "<="') <= 0,
 };
 
 function formatDate(d: Date, fmt: string): string {
