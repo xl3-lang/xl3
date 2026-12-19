@@ -46,6 +46,13 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- **Text comparisons order by Unicode code point** (#192). `IF`
+  comparisons, `@sort` and `@filter` ordered text by UTF-16 code unit,
+  so a character outside the Basic Multilingual Plane sorted below
+  U+E000-U+FFFF: U+1F600 came before U+FF3A and U+FEFF. Text now orders
+  by code point as ADR-0009 requires, so U+1F600 sorts after U+FF3A.
+  Number, Boolean, date and empty comparisons and equality are
+  unchanged.
 - **Conditional formatting and data validation follow a block that an
   earlier block moved** (#124). On a sheet with several blocks, a block
   that grows moves the blocks below it, but the ranges written for those

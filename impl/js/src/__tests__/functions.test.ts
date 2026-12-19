@@ -158,6 +158,23 @@ describe('compareValues (ADR-0009)', () => {
     expect(compareValues('가나', 'Acme')).toBe(1);
   });
 
+  it('orders supplementary-plane characters above U+E000-U+FFFF (code point, not UTF-16 unit)', () => {
+    // 😀 is U+1F600 but its UTF-16 high surrogate 0xD83D sorts below 0xFF3A / 0xFEFF.
+    expect(compareValues('😀', 'Ｚ')).toBe(1);
+    expect(compareValues('Ｚ', '😀')).toBe(-1);
+    expect(compareValues('😀', '\uFEFF')).toBe(1);
+    expect(compareValues('\uFEFF', '😀')).toBe(-1);
+    expect(compareValues('😀Ｚ', '😀Ｚ')).toBe(0);
+  });
+
+  it('compares two Dates by timestamp', () => {
+    const day = new Date(Date.UTC(2026, 0, 1));
+    const next = new Date(Date.UTC(2026, 0, 2));
+    expect(compareValues(day, next)).toBe(-1);
+    expect(compareValues(next, day)).toBe(1);
+    expect(compareValues(day, new Date(day.getTime()))).toBe(0);
+  });
+
   it('uses canonical string forms in the fallback (TRUE/FALSE uppercase)', () => {
     // "TRUE" < "x" because 'T' (0x54) < 'x' (0x78). canonicalString(true) = "TRUE".
     expect(compareValues(true, 'x')).toBe(-1);
@@ -178,6 +195,13 @@ describe('eq/ne/gt/lt via compareValues (ADR-0009)', () => {
     // canonicalString("foo") = "foo"; canonicalString(100) = "100".
     // "100" < "foo" code-point order. So foo > 100 in fallback.
     expect(functions.gt('foo', 100)).toBe(true);
+  });
+
+  it('orders text by code point', () => {
+    expect(functions.gt('😀', 'Ｚ')).toBe(true);
+    expect(functions.lt('😀', 'Ｚ')).toBe(false);
+    expect(functions.le('\uFEFF', '😀')).toBe(true);
+    expect(functions.ge('\uFEFF', '😀')).toBe(false);
   });
 });
 
