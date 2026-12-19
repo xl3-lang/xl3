@@ -4,7 +4,8 @@
 - **Date:** 2026-05-07
 - **Spec target:** XTL 0.1 draft
 - **Amended:** 2026-12-19 — a non-finite number is not an arithmetic
-  operand (see the amendment at the end)
+  operand, a comparison operand or a condition (see the amendment at the
+  end)
 - **Affects:** language.md, evaluation.md
 - **Extended-By:** [ADR-0017](./0017-source-value-model.md) — closes the deferred Date canonical string form (`YYYY-MM-DD` / `YYYY-MM-DDTHH:mm:ss`, UTC accessors) and adds the Date branch to the comparison algorithm. Read the two ADRs together as the comparison/value-model contract.
 
@@ -198,7 +199,7 @@ result.
 - ADR-0004: reference implementation coupling audit (this ADR closes the
   comparison-operator and string-coercion gaps catalogued there).
 
-## Amendment (2026-12-19) — a non-finite number is not an arithmetic operand
+## Amendment (2026-12-19) — a non-finite number is not an operand
 
 The Decision says that non-finite numbers "stringify to `""` (empty), so
 they propagate the same way an empty value would". ADR-0023 coerces an
@@ -213,20 +214,43 @@ value `[A]` = `1e200`):
 | `[A] * [A] - 1` | `-1` |
 | `([A] * [A]) / 2` | `0` |
 | `SUM([A]) + 5` with two rows of `1e308` | `5` |
+| `IF([A] * [A] > 0, "big", "small")` | `"small"` |
+| `IF([A] * [A], "t", "f")` | `"f"` |
 
 ADR-0023 already requires that "both operands MUST coerce to a finite
-number", and its table maps only a finite number to itself.
+number", and its table maps only a finite number to itself. Comparison
+has the same problem in a different form (xl3#218): the empty value is
+less than every other value (step 2 of the comparison algorithm), so an
+overflow that is larger than any number compares as smaller than 0, and
+a condition on it is false. Each of these picks a branch or a number
+that the data does not support, and none of them is visible in the
+output.
+
+Treating the overflow as a number in comparisons (`Infinity > 0` is
+true) was considered and rejected: the same value is written as an
+empty cell, so the output would show an empty cell that the template
+treated as larger than every number. `NaN` would need its own rule.
 
 ### Normative rules
 
-1. An arithmetic operator (`+`, `-`, `*`, `/`) whose operand is a
-   non-finite number MUST raise `xl3/eval/operand-coercion`. It MUST NOT
-   coerce the operand to 0 as it does an empty value.
+1. These MUST raise `xl3/eval/operand-coercion` when a value they read
+   is a non-finite number:
+   - an arithmetic operator (`+`, `-`, `*`, `/`). It MUST NOT coerce the
+     operand to 0 as it does an empty value;
+   - a comparison operator (`=`, `!=`, `>`, `<`, `>=`, `<=`), in an
+     expression and in `@filter`;
+   - the condition of `IF` and every condition of `IFS` that is
+     evaluated;
+   - the lookup value of `XLOOKUP`.
+   The message SHOULD name the operator or function, and SHOULD say that
+   `IFEMPTY` replaces the value.
 2. Everywhere else a non-finite number stays empty, as the Decision
-   says: it stringifies to `""`, compares as empty, is falsy, is empty to
-   `IFEMPTY`, formats as `""` in `TEXT`, and is written as an empty
-   cell. A function that receives one as a numeric argument (`ROUND`,
-   `ABS`) returns a non-finite number, so rule 1 still applies to the
-   result.
-3. A result that overflows and is not used by an arithmetic operator,
-   such as the whole of `{{ [A] * [A] }}`, is not an error.
+   says: it stringifies to `""` (so `&` and mixed-text cells drop it),
+   is empty to `IFEMPTY` and `ISBLANK`, formats as `""` in `TEXT`, and
+   is written as an empty cell. A function that receives one as a
+   numeric argument (`ROUND`, `ABS`) returns a non-finite number, so
+   rule 1 still applies to the result.
+3. A result that overflows and is not read by anything in rule 1, such
+   as the whole of `{{ [A] * [A] }}`, is not an error. An author who
+   expects overflow handles it with `IFEMPTY`:
+   `{{ IF(IFEMPTY([A] * [A], 0) > 0, "big", "small") }}`.
