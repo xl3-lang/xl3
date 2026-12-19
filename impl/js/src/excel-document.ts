@@ -366,6 +366,14 @@ export function sanitizeFilename(rendered: string): SanitizedFilename {
   return { filename: s, changed: s !== rendered, warnings };
 }
 
+/** Excel's sheet-name limit, in UTF-16 code units, as Excel and ExcelJS count. */
+const SHEET_NAME_MAX = 31;
+
+/**
+ * The name a rendered sheet is written under. It is exactly the name the
+ * writer keeps, so the planner checks collisions on the final name and
+ * preview shows what conversion writes (#157).
+ */
 export function sanitizeSheetName(name: string): string {
   // Excel forbids ` : \ / ? * [ ] ` in sheet names. Map brackets to parens so
   // labels like "[SNF]SOOP_xxx" render as "(SNF)SOOP_xxx" instead of being
@@ -374,8 +382,25 @@ export function sanitizeSheetName(name: string): string {
     .replace(/\[/g, '(')
     .replace(/\]/g, ')')
     .replace(/[:\\/?*]/g, '_');
-  if ([...s].length > 31) s = [...s].slice(0, 31).join('');
+  // The limit counts UTF-16 code units, so a character outside the BMP
+  // (an emoji) counts twice. Cut before a surrogate pair rather than
+  // through it: ExcelJS cut 31 code points to 31 units and kept half of
+  // the last pair.
+  if (s.length > SHEET_NAME_MAX) {
+    const end = isHighSurrogate(s.charCodeAt(SHEET_NAME_MAX - 1))
+      ? SHEET_NAME_MAX - 1
+      : SHEET_NAME_MAX;
+    s = s.slice(0, end);
+  }
+  // Excel rejects a name that starts or ends with an apostrophe, and the
+  // name "History", which it reserves; the writer throws on both.
+  s = s.replace(/^'|'$/g, '_');
+  if (s.toLowerCase() === 'history') s = `${s}_`;
   return s || 'Sheet';
+}
+
+function isHighSurrogate(unit: number): boolean {
+  return unit >= 0xd800 && unit <= 0xdbff;
 }
 
 function copyWorksheet(src: ExcelJS.Worksheet, dst: ExcelJS.Worksheet) {
