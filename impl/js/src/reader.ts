@@ -573,15 +573,15 @@ export function parseCellValue(cell: ExcelJS.Cell): unknown {
   const v = cell.value;
   if (v === null || v === undefined) return '';
 
-  // ExcelJS returns rich text as object
-  if (typeof v === 'object' && 'richText' in v) {
-    return (v as { richText: { text: string }[] }).richText.map((r) => r.text).join('');
+  // A hyperlink is metadata on the cell, not part of its value. ExcelJS
+  // moves the cell's own value, or a formula's cached result, into `text`:
+  // a string, number, date, Boolean, rich text or error (#161).
+  if (typeof v === 'object' && 'hyperlink' in v) {
+    return plainValue((v as { text?: unknown }).text);
   }
 
-  // ADR-0017: a static error cell (e.g. `=#N/A` typed by the author or
-  // a formula evaluation that produced an error) is treated as empty.
-  if (typeof v === 'object' && 'error' in v) {
-    return '';
+  if (typeof v === 'object' && ('richText' in v || 'error' in v)) {
+    return plainValue(v);
   }
 
   // Formula result
@@ -601,6 +601,24 @@ export function parseCellValue(cell: ExcelJS.Cell): unknown {
       return '';
     }
     return finiteOrEmpty(result);
+  }
+
+  return finiteOrEmpty(v);
+}
+
+/** A value that is not a formula, read as ADR-0017 reads it. */
+function plainValue(v: unknown): unknown {
+  if (v === null || v === undefined) return '';
+
+  // ExcelJS returns rich text as object
+  if (typeof v === 'object' && 'richText' in v) {
+    return (v as { richText: { text: string }[] }).richText.map((r) => r.text).join('');
+  }
+
+  // ADR-0017: a static error cell (e.g. `=#N/A` typed by the author or
+  // a formula evaluation that produced an error) is treated as empty.
+  if (typeof v === 'object' && 'error' in v) {
+    return '';
   }
 
   return finiteOrEmpty(v);
