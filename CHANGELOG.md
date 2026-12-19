@@ -66,6 +66,16 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   saw `"a\r\nb"` and `"a\nb"` as different values. JSON source strings
   now read CRLF and a lone CR as LF; other whitespace and blank lines are
   kept.
+- **A sheet is written under the name preview shows** (#157). A sheet
+  name was cut to 31 characters by code point, but Excel's limit, and the
+  writer, count 31 UTF-16 units, where an emoji takes two. The writer cut
+  the name again, through an emoji (`�` in the sheet name), and two names
+  that differed only past that point failed with an uncoded "Worksheet
+  name already exists". Names are now cut by UTF-16 unit, before a
+  surrogate pair rather than through it, so the planned name is the
+  written one and a collision is resolved in the plan as for long ASCII
+  names. A name that starts or ends with an apostrophe, or is `History`,
+  which the writer rejected, now gets `_` in that place or appended.
 - **A formula cell with no formula text reads its cached value** (#208).
   A data table master (`<f t="dataTable">`) and a shared-formula cell
   whose master is missing were read as `[object Object]`, and as a
