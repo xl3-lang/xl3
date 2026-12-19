@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { restoreHeldRules, writeHoldingRules, type HeldRule } from './cf-rule-writer.js';
 import { xtlError } from './error-codes.js';
 import {
   extendSqref,
@@ -47,8 +48,12 @@ export const ZIP_ENTRY_DATE = new Date('1980-01-01T00:00:00Z');
  * this is a header rewrite: measured at 2-7 ms from 10k to 500k cells,
  * against ~12.5 s for a 2M-cell render.
  */
-async function pinZipEntryDates(buf: ArrayBuffer | Uint8Array): Promise<Uint8Array> {
+async function pinZipEntryDates(
+  buf: ArrayBuffer | Uint8Array,
+  held: HeldRule[],
+): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(buf);
+  await restoreHeldRules(zip, held);
   for (const name of Object.keys(zip.files)) {
     const entry = zip.files[name];
     if (entry) entry.date = ZIP_ENTRY_DATE;
@@ -87,9 +92,17 @@ export class ExcelJsWorkbookDocument implements WorkbookDocument {
   }
 
   static async fromTemplate(templateWorkbook: ExcelJS.Workbook): Promise<ExcelJsWorkbookDocument> {
-    const buf = await templateWorkbook.xlsx.writeBuffer();
+    // Rules that ExcelJS cannot write are written over their markers, or
+    // this round trip would drop them before rendering starts (#217).
+    const { buffer, held } = await writeHoldingRules(templateWorkbook);
+    let buf: ArrayBuffer | ExcelJS.Buffer = buffer;
+    if (held.length > 0) {
+      const zip = await JSZip.loadAsync(buffer);
+      await restoreHeldRules(zip, held);
+      buf = await zip.generateAsync({ type: 'arraybuffer' });
+    }
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(buf);
+    await workbook.xlsx.load(buf as ArrayBuffer);
     return new ExcelJsWorkbookDocument(workbook);
   }
 
@@ -174,8 +187,8 @@ export class ExcelJsWorkbookDocument implements WorkbookDocument {
   }
 
   async writeBuffer(): Promise<Uint8Array> {
-    const buf = await this.workbook.xlsx.writeBuffer();
-    return pinZipEntryDates(buf);
+    const { buffer, held } = await writeHoldingRules(this.workbook);
+    return pinZipEntryDates(buffer as ArrayBuffer, held);
   }
 }
 
@@ -841,7 +854,13 @@ function isRowAnchored(formulae: unknown): boolean {
  * ExcelJS reads `containsBlanks`, `notContainsBlanks`, `containsErrors` and
  * `notContainsErrors` as `containsText` with that operator.
  */
-const DERIVED_FORMULA_TYPES = new Set(['containsText', 'timePeriod']);
+const DERIVED_FORMULA_TYPES = new Set([
+  'containsText',
+  'notContainsText',
+  'beginsWith',
+  'endsWith',
+  'timePeriod',
+]);
 
 /**
  * True when a rule's formula is the one the file derives from `firstCell`:

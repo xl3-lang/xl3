@@ -85,6 +85,17 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   overflowed result that is not used in arithmetic is still an empty
   cell, and `TEXT` formats it as `""` instead of `"0.00"` (ADR-0009,
   amended 2026-12-19).
+- **"Begins with", "Ends with", "Does not contain", "Duplicate values"
+  and "Unique values" rules are kept** (#217). The output library reads
+  `beginsWith`, `endsWith`, `notContainsText`, `duplicateValues` and
+  `uniqueValues` rules but writes nothing for them, so they vanished from
+  every output without a warning (ADR-0036 row 2 preserves conditional
+  formatting). They are now written with their format and priority, and
+  grow and move with their block like any other rule. The first three
+  carry a formula derived from the range's first cell and follow it like
+  `containsText` (ADR-0040 rule 7, amended 2026-12-19). Text rules,
+  `containsText` included, also keep the text shown in Excel's rule
+  editor, which was dropped before.
 - **Conditional formatting and data validation follow a block that an
   earlier block moved** (#124). On a sheet with several blocks, a block
   that grows moves the blocks below it, but the ranges written for those
