@@ -641,14 +641,36 @@ const COMPARISON_OPS: [string, string][] = [
 // the first one outside string literals, parentheses, and brackets. An
 // operator character inside `"a=b"`, a nested call, or a `[Column]` name
 // is not the condition's operator.
+//
+// #141: the operator is the whole run of operator characters there, so
+// `<>`, `=>`, `=<` and `><` are read as one operator and rejected, as
+// `@filter` rejects them (#132), instead of as `<` with `> 10` for its
+// right operand, which fixed the condition to one branch.
 function findTopLevelComparison(cond: string): { index: number; infix: string; fn: string } | null {
   const depths = structuralDepths(cond);
   for (let i = 0; i < cond.length; i++) {
     if (depths[i] !== 0) continue;
-    const op = COMPARISON_OPS.find(([infix]) => cond.startsWith(infix, i));
-    if (op) return { index: i, infix: op[0], fn: op[1] };
+    if (!COMPARISON_OPS.some(([infix]) => cond.startsWith(infix, i))) continue;
+    const start = i > 0 && cond[i - 1] === '!' ? i - 1 : i;
+    const run = /^[!<>=]+/.exec(cond.slice(start))![0];
+    const op = COMPARISON_OPS.find(([infix]) => infix === run);
+    if (!op) throw unsupportedComparison(run, cond);
+    return { index: start, infix: op[0], fn: op[1] };
   }
   return null;
+}
+
+/** What an author who wrote an operator outside the grammar likely meant. */
+const COMPARISON_HINTS: Record<string, string> = { '<>': '!=', '=>': '>=', '=<': '<=' };
+
+function unsupportedComparison(run: string, cond: string) {
+  const hint = COMPARISON_HINTS[run];
+  return xtlError(
+    'xl3/eval/unsupported-syntax',
+    `Unsupported comparison operator "${run}" in the condition "${cond.trim()}": ` +
+      `the comparison operators are =, !=, >, <, >= and <=` +
+      (hint ? `; for this one write "${hint}"` : ''),
+  );
 }
 
 // #130: a comparison operand is an `arith_expr` — arithmetic, a function

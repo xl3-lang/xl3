@@ -52,6 +52,13 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   before U+E000–U+FFFF: `"😀" > "Ｚ"` was false and `@sort` put `😀`
   first. Strings now compare by code point as ADR-0009 rule 5 requires;
   numbers, Booleans, dates, empty values and equality are unchanged.
+- **`IF` and `IFS` reject `<>`, `=>`, `=<` and `><`** (#141). A
+  condition took the first operator character as its operator, so
+  `[Amount] <> 10` was read as `[Amount] < (> 10)` and every row took
+  the same branch without an error. Like `@filter` (#132), a condition
+  now accepts only `=`, `!=`, `>`, `<`, `>=` and `<=` and raises
+  `xl3/eval/unsupported-syntax` for any other operator, suggesting `!=`
+  for Excel's `<>`. The rule is now stated in `spec/language.md`.
 - **A formula cell with no formula text reads its cached value** (#208).
   A data table master (`<f t="dataTable">`) and a shared-formula cell
   whose master is missing were read as `[object Object]`, and as a
