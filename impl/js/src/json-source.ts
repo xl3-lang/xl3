@@ -21,6 +21,7 @@ import type {
 import type { SourceData } from './reader.js';
 import { isEmpty } from './functions.js';
 import { isXtlError, xtlError } from './error-codes.js';
+import { headerName } from './header-name.js';
 
 const WIRE_VERSION = 'xl3-source-json/0.1';
 
@@ -147,10 +148,10 @@ function buildSource(name: string, raw: unknown): SourceData {
     return fail(`source "${name}" "headers" must be a non-empty array`);
   }
 
-  // Trim headers exactly as the .xlsx reader (`headerText`) does, then
-  // validate on the trimmed name — otherwise " Customer " would diverge
-  // from XLSX and `["A", " A "]` / " __rownum " would slip past the
-  // duplicate / reserved checks.
+  // Name headers exactly as the .xlsx reader (`headerText`) does, then
+  // validate on that name — otherwise " Customer " or "A\nB" would diverge
+  // from XLSX and `["A", " A "]`, `["A\nB", "A B"]` / " __rownum " would
+  // slip past the duplicate / reserved checks (#158).
   const normHeaders: string[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < headers.length; i++) {
@@ -159,7 +160,7 @@ function buildSource(name: string, raw: unknown): SourceData {
     const h = Object.prototype.hasOwnProperty.call(headers, i) ? headers[i] : undefined;
     if (typeof h !== 'string')
       return fail(`source "${name}" has a non-string header (${describe(h)})`);
-    const header = h.trim();
+    const header = headerName(h);
     if (header === '') return fail(`source "${name}" has an empty header`);
     if (seen.has(header)) return fail(`source "${name}" has duplicate header "${header}"`);
     if (RESERVED_COLUMN_NAMES.has(header) || DUNDER_NAME_RE.test(header)) {
