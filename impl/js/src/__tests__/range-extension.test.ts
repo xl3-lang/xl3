@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   extendSqref,
+  firstCellOf,
   hasRelativeRowReference,
   parseSqref,
+  reanchorDerivedFormula,
   removeRowsFromSqref,
   replicatedRowsFor,
   rowAfterRemoval,
@@ -256,5 +258,47 @@ describe('hasRelativeRowReference (#124)', () => {
     'SUM($2:$2)>0',
   ])('%s does not', (formula) => {
     expect(hasRelativeRowReference(formula)).toBe(false);
+  });
+});
+
+describe('firstCellOf (#145)', () => {
+  it.each([
+    ['A2', 'A2'],
+    ['$B$2:$C$5', 'B2'],
+    ['C5:B2', 'B2'],
+    ['B2:C5 A1', 'B2'],
+  ])('%s starts at %s', (sqref, cell) => {
+    expect(firstCellOf(sqref)).toBe(cell);
+  });
+
+  it.each(['A:A', '2:2', '', 'not a range'])('%s has no first cell', (sqref) => {
+    expect(firstCellOf(sqref)).toBeUndefined();
+  });
+});
+
+describe('reanchorDerivedFormula (#145)', () => {
+  it.each([
+    ['NOT(ISERROR(SEARCH("Al",A2)))', 'NOT(ISERROR(SEARCH("Al",A1)))'],
+    ['NOT(ISERROR(SEARCH("A2 ""B2""",A2)))', 'NOT(ISERROR(SEARCH("A2 ""B2""",A1)))'],
+    [
+      'AND(TODAY()-ROUNDDOWN(A2,0)>=1,ROUNDDOWN(a2,0)<7)',
+      'AND(TODAY()-ROUNDDOWN(A1,0)>=1,ROUNDDOWN(A1,0)<7)',
+    ],
+    ['LEN(TRIM(A2))=0', 'LEN(TRIM(A1))=0'],
+  ])('moves %s to the new first cell', (formula, moved) => {
+    expect(reanchorDerivedFormula(formula, 'A2', 'A1')).toBe(moved);
+  });
+
+  it.each([
+    'NOT(ISERROR(SEARCH("Al",B2)))',
+    'NOT(ISERROR(SEARCH("Al",$A$2)))',
+    'NOT(ISERROR(SEARCH("Al",$A2)))',
+    'NOT(ISERROR(SEARCH(A2,A3)))',
+    'COUNTIF(A2:A5,A2)>1',
+    'Sheet1!A2>0',
+    'TODAY()>0',
+    '"A2"="x"',
+  ])('does not take %s for a derived formula', (formula) => {
+    expect(reanchorDerivedFormula(formula, 'A2', 'A1')).toBeUndefined();
   });
 });

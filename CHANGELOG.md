@@ -58,6 +58,16 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   reads as the same value without a link: text, a number, a date under a
   date format, a Boolean, rich text, or a formula's cached result. The
   link itself is not carried to the output.
+- **"Cell contains" and "A date occurring" rules follow their records**
+  (#145). A `containsText` or `timePeriod` rule carries a formula that
+  the file derives from the first cell of its range, and it was taken
+  for an authored formula that names a relative row: under a directive
+  row, or in a block that another block moved, the rule stayed on its
+  template cell and tested one record, the wrong one. Such a rule now
+  moves and grows with its range, and its formula names the range's new
+  first cell. The `containsBlanks`, `notContainsBlanks`,
+  `containsErrors` and `notContainsErrors` rules are covered too.
+  Authored formulas are unchanged (ADR-0040, amended 2026-12-19).
 - **Conditional formatting and data validation follow a block that an
   earlier block moved** (#124). On a sheet with several blocks, a block
   that grows moves the blocks below it, but the ranges written for those

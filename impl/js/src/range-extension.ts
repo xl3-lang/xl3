@@ -268,3 +268,69 @@ export function hasRelativeRowReference(formula: string): boolean {
   // Whole-row reference: `2:2`, `2:$5`.
   return /(?<![A-Za-z0-9_.$:])\d+:\$?\d+(?![A-Za-z0-9_.])/.test(bare);
 }
+
+function columnNumber(letters: string): number {
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+/**
+ * The first cell of a `sqref` (`B2` for `B2:C5 E2`): the top-left cell of
+ * its first sub-range, which Excel and ExcelJS anchor a rule formula to.
+ * `undefined` for a whole-column or unparseable first sub-range.
+ */
+export function firstCellOf(sqref: string): string | undefined {
+  const first = sqref.trim().split(/\s+/)[0];
+  if (!first) return undefined;
+  const ends = first.split(':').map(parseEndpoint);
+  if (ends.some((e) => !e?.col || e.row === undefined)) return undefined;
+  const col = ends.reduce(
+    (a, e) => (columnNumber(e!.col!) < columnNumber(a) ? e!.col! : a),
+    'ZZZZ',
+  );
+  const row = Math.min(...ends.map((e) => e!.row!));
+  return `${col}${row}`;
+}
+
+// A cell reference outside string literals, as in `hasRelativeRowReference`.
+const CELL_REFERENCE = /(?<![A-Za-z0-9_.$])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(:])/g;
+
+/**
+ * Re-anchors a formula that the file derives from its range's first cell
+ * (`NOT(ISERROR(SEARCH("x",A2)))` for a `containsText` rule) to the cell
+ * `to`. Returns `undefined`, and the formula is not derived, when it names
+ * any reference other than `from` written relative (`A2`, not `$A$2`):
+ * another cell, a range, a whole row or column, or a sheet.
+ *
+ * Such a formula means "this cell" wherever the range is, so moving the
+ * range and naming its new first cell keeps what the rule tests (ADR-0040,
+ * third amendment; #145). An authored formula is never rewritten
+ * (ADR-0046).
+ */
+export function reanchorDerivedFormula(
+  formula: string,
+  from: string,
+  to: string,
+): string | undefined {
+  // Split off string literals (`"a""b"` is one): odd indices are strings.
+  const parts = formula.split(/("(?:[^"]|"")*")/);
+  let named = false;
+  for (let i = 0; i < parts.length; i += 2) {
+    const code = parts[i]!;
+    // A range, a whole row or column, or a sheet-qualified reference is
+    // never what a file derives.
+    if (/[:!]/.test(code)) return undefined;
+    let other = false;
+    parts[i] = code.replace(CELL_REFERENCE, (match, c$, col: string, r$, row: string) => {
+      if (c$ || r$ || `${col.toUpperCase()}${row}` !== from.toUpperCase()) {
+        other = true;
+        return match;
+      }
+      named = true;
+      return to;
+    });
+    if (other) return undefined;
+  }
+  return named ? parts.join('') : undefined;
+}

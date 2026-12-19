@@ -3,7 +3,9 @@ import JSZip from 'jszip';
 import { xtlError } from './error-codes.js';
 import {
   extendSqref,
+  firstCellOf,
   hasRelativeRowReference,
+  reanchorDerivedFormula,
   removeRowsFromSqref,
   replicatedRowsFor,
   rowAfterRemoval,
@@ -810,8 +812,18 @@ function mergeWithoutOverwriting(sheet: ExcelJS.Worksheet, merge: DetachedMerge)
  * them; without that, a silent shape change would turn this sweep into a
  * no-op and only a Stage 2 fixture diff would notice.
  */
+interface CfRule {
+  type?: string;
+  formulae?: unknown[];
+}
+
+interface ConditionalFormatting {
+  ref?: string;
+  rules?: CfRule[];
+}
+
 interface RangeCollections {
-  conditionalFormattings?: { ref?: string; rules?: { formulae?: unknown[] }[] }[];
+  conditionalFormattings?: ConditionalFormatting[];
   dataValidations?: { model?: Record<string, unknown> };
 }
 
@@ -821,6 +833,61 @@ function isRowAnchored(formulae: unknown): boolean {
     Array.isArray(formulae) &&
     formulae.some((f) => typeof f === 'string' && hasRelativeRowReference(f))
   );
+}
+
+/**
+ * Rule types whose formula the file derives from the first cell of the
+ * range, not the author: Excel writes it from the rule's text or period.
+ * ExcelJS reads `containsBlanks`, `notContainsBlanks`, `containsErrors` and
+ * `notContainsErrors` as `containsText` with that operator.
+ */
+const DERIVED_FORMULA_TYPES = new Set(['containsText', 'timePeriod']);
+
+/**
+ * True when a rule's formula is the one the file derives from `firstCell`:
+ * it names that cell and nothing else. Such a formula means "this cell",
+ * so it moves with the range (ADR-0040, third amendment; #145).
+ */
+function isDerivedRule(rule: CfRule | undefined, firstCell: string | undefined): boolean {
+  const formulae = rule?.formulae;
+  return (
+    firstCell !== undefined &&
+    DERIVED_FORMULA_TYPES.has(rule?.type ?? '') &&
+    Array.isArray(formulae) &&
+    formulae.length > 0 &&
+    formulae.every(
+      (f) => typeof f === 'string' && reanchorDerivedFormula(f, firstCell, firstCell) !== undefined,
+    )
+  );
+}
+
+/**
+ * True when one of the element's rules names a relative row that the
+ * author wrote (ADR-0040 rule 6). A formula the file derives from the
+ * range's first cell does not count.
+ */
+function isAnchoredElement(cf: ConditionalFormatting): boolean {
+  const firstCell = typeof cf.ref === 'string' ? firstCellOf(cf.ref) : undefined;
+  return (
+    cf.rules?.some((rule) => !isDerivedRule(rule, firstCell) && isRowAnchored(rule?.formulae)) ??
+    false
+  );
+}
+
+/**
+ * Sets the element's range and points each derived formula at the range's
+ * new first cell, which is what the file would derive for it.
+ */
+function setElementRef(cf: ConditionalFormatting, ref: string): void {
+  const from = typeof cf.ref === 'string' ? firstCellOf(cf.ref) : undefined;
+  const to = firstCellOf(ref);
+  if (from !== undefined && to !== undefined && from !== to) {
+    for (const rule of cf.rules ?? []) {
+      if (!isDerivedRule(rule, from)) continue;
+      rule.formulae = rule.formulae!.map((f) => reanchorDerivedFormula(f as string, from, to)!);
+    }
+  }
+  cf.ref = ref;
 }
 
 /** True when every cell of one sub-range (`B2`, `$B$2:$C$4`) is in `cols`. */
@@ -851,7 +918,7 @@ export function extendRangesForExpansion(
     for (const cf of cfs) {
       if (!cf || typeof cf.ref !== 'string') continue;
       const { ref, changed } = extendSqref(cf.ref, blockStartRow, blockEndRow, delta);
-      if (changed) cf.ref = ref;
+      if (changed) setElementRef(cf, ref);
     }
   }
 
@@ -913,7 +980,9 @@ export interface BlockPlacement {
  * A rule whose formula names a relative row is anchored to the first cell
  * of its range, and formula text is never rewritten (ADR-0046). It is
  * extended where it is when its block did not move, as on a sheet with one
- * block, and is otherwise left exactly as authored.
+ * block, and is otherwise left exactly as authored. A formula the file
+ * derives from the range's first cell (`containsText`, `timePeriod`) is not
+ * authored: it moves with the range and names its new first cell (#145).
  */
 export function placeRangesForBlocks(
   sheet: ExcelJS.Worksheet,
@@ -939,7 +1008,7 @@ export function placeRangesForBlocks(
     for (let i = cfs.length - 1; i >= 0; i--) {
       const cf = cfs[i];
       if (!cf || typeof cf.ref !== 'string') continue;
-      const anchored = cf.rules?.some((rule) => isRowAnchored(rule?.formulae)) ?? false;
+      const anchored = isAnchoredElement(cf);
       const subRanges = parseSqref(cf.ref);
       const parts: string[] = [];
       // Sub-ranges are independent (rule 4), so each finds its own block.
@@ -966,7 +1035,7 @@ export function placeRangesForBlocks(
         parts.length !== subRanges.length ||
         parts.some((part, n) => part !== subRanges[n]!.raw)
       ) {
-        cf.ref = parts.join(' ');
+        setElementRef(cf, parts.join(' '));
       }
     }
   }
@@ -1037,7 +1106,9 @@ export function placeRangesForBlocks(
  * A rule whose formula names a relative row is left where it is. Its
  * formula is anchored to the range's first cell and is never rewritten
  * (ADR-0046), so moving the range alone would make each cell test the row
- * below it. Leaving it keeps the rule exactly as it behaved before.
+ * below it. Leaving it keeps the rule exactly as it behaved before. A
+ * formula the file derives from the range's first cell is not authored
+ * and moves with the range (#145).
  */
 export function removeRowsFromRanges(sheet: ExcelJS.Worksheet, removedRows: number[]): void {
   if (removedRows.length === 0) return;
@@ -1048,10 +1119,10 @@ export function removeRowsFromRanges(sheet: ExcelJS.Worksheet, removedRows: numb
     for (let i = cfs.length - 1; i >= 0; i--) {
       const cf = cfs[i];
       if (!cf || typeof cf.ref !== 'string') continue;
-      if (cf.rules?.some((rule) => isRowAnchored(rule?.formulae))) continue;
+      if (isAnchoredElement(cf)) continue;
       const ref = removeRowsFromSqref(cf.ref, removedRows);
       if (ref === '') cfs.splice(i, 1);
-      else cf.ref = ref;
+      else setElementRef(cf, ref);
     }
   }
 
