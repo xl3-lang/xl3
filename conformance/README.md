@@ -78,7 +78,7 @@ outputs.
 
 ## Fixture Catalog
 
-The XTL 0.1 corpus contains **193 fixtures**. The generated
+The XTL 0.1 corpus contains **194 fixtures**. The generated
 [dashboard](./DASHBOARD.md) lists every fixture and its reported result;
 selected fixture contracts are catalogued below.
 
@@ -198,6 +198,12 @@ selected fixture contracts are catalogued below.
 | 193 | `coerce-infinity-rejected` | `"Infinity"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
 | 194 | `coerce-leading-plus-rejected` | `"+5"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
 | 195 | `coerce-trailing-text-rejected` | `"5px"` in arithmetic raises `xl3/eval/operand-coercion` per ADR-0064. |
+
+### Source header names
+
+| ID | Fixture | Contract |
+|---|---|---|
+| 196 | `source-header-multiline-newline-normalized` | A source header's run of line ends becomes one space, then the name is trimmed: `"단위:\n원"` is `[단위: 원]` per ADR-0041 (amendment 2026-05-22). |
 
 Fixture 181 is reserved for the numFmt fallback work in PR #121 and is not
 part of this corpus yet. Fixture IDs are not the fixture count.

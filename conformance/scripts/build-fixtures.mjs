@@ -8625,6 +8625,62 @@ async function build195() {
   await buildCoercionRejected('195', 'coerce-trailing-text-rejected', 'unit', '5px');
 }
 
+// ---------------------------------------------------------------------------
+// 196 - source header line ends name the column with spaces (ADR-0041,
+// amendment 2026-05-22)
+//
+// A header cell's run of line ends becomes one space and the name is
+// trimmed: "단위:\n원" is the column `단위: 원`, "Item\n\nName" is
+// `Item Name`. CR cannot survive in a worksheet's XML (the XML parser reads
+// it as LF), so CRLF and CR are covered by the reference implementation's
+// JSON-source tests instead.
+// ---------------------------------------------------------------------------
+async function build196() {
+  const name = 'source-header-multiline-newline-normalized';
+  const dir = join(FIXTURES, `196-${name}`);
+  await mkdir(dir, { recursive: true });
+
+  {
+    const wb = new ExcelJS.Workbook();
+    addConfig(wb, [
+      ['name', name],
+      ['source_sheet', 'Data'],
+      ['source_table', '1'],
+      ['output_file_pattern', 'output.xlsx'],
+    ]);
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Item';
+    sh.getCell('B1').value = 'Price';
+    sh.getCell('A2').value = '{{ [Item Name] }}';
+    sh.getCell('B2').value = '{{ [단위: 원] }}';
+    await writeBook(wb, join(dir, 'template.xlsx'));
+  }
+
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Data');
+    sh.getCell('A1').value = 'Item\n\nName'; // two line ends: one space
+    sh.getCell('B1').value = '단위:\n원'; // Alt+Enter in a caption
+    sh.getCell('A2').value = 'Apple';
+    sh.getCell('B2').value = 1200;
+    sh.getCell('A3').value = 'Pear';
+    sh.getCell('B3').value = 3400;
+    await writeBook(wb, join(dir, 'data.xlsx'));
+  }
+
+  {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet('Report');
+    sh.getCell('A1').value = 'Item';
+    sh.getCell('B1').value = 'Price';
+    sh.getCell('A2').value = 'Apple';
+    sh.getCell('B2').value = 1200;
+    sh.getCell('A3').value = 'Pear';
+    sh.getCell('B3').value = 3400;
+    await writeBook(wb, join(dir, 'expected.xlsx'));
+  }
+}
+
 const builders = [
   ['001', build001],
   ['002', build002],
@@ -8787,6 +8843,7 @@ const builders = [
   ['193', build193],
   ['194', build194],
   ['195', build195],
+  ['196', build196],
 ];
 
 const selected = new Set(process.argv.slice(2));
