@@ -142,6 +142,50 @@ describe('source formula cached values', () => {
     }
   });
 
+  // #208: neither shape has a `formula` or `sharedFormula` key in
+  // ExcelJS's cell value; a falsy cache leaves the value an empty object.
+  const keylessFormulas = [
+    ['a shared-formula slave whose master is missing', '<f t="shared" si="3"/>'],
+    ['a data table master', '<f t="dataTable" ref="B2:B3" dt2D="0" dtr="0" r1="A1"/>'],
+  ];
+
+  describe.each(keylessFormulas)('a cached value of %s', (_label, formula) => {
+    it.each([
+      [42, '', '42'],
+      [0, '', '0'],
+      [false, ' t="b"', '0'],
+      ['Alpha', ' t="str"', 'Alpha'],
+    ])('reads %s from a data cell', async (expected, type, cache) => {
+      const source = await sourceBuffer(`<c r="B2"${type}>${formula}<v>${cache}</v></c>`);
+      const template = await templateBuffer();
+      expect((await readSource(source, 'Raw')).rows[0]?.Value).toBe(expected);
+      expect((await validateSource(template, source, { depth: 'full' })).ok).toBe(true);
+      const [file] = await convert(template, source, { engine: 'js' });
+      const output = new ExcelJS.Workbook();
+      await output.xlsx.load(file!.data.buffer);
+      expect(output.worksheets[0]!.getCell('B1').value).toBe(expected);
+    });
+
+    it('reads a header', async () => {
+      const header = `<c r="B1" t="str">${formula.replace('B2:B3', 'B1:B2')}<v>Amount</v></c>`;
+      const source = await sourceBuffer('<c r="B2"><v>7</v></c>', false, header);
+      const template = await templateBuffer('Amount');
+      expect((await readSource(source, 'Raw')).headers).toEqual(['ID', 'Amount']);
+      expect((await validateSource(template, source, { depth: 'full' })).ok).toBe(true);
+      const [file] = await convert(template, source, { engine: 'js' });
+      const output = new ExcelJS.Workbook();
+      await output.xlsx.load(file!.data.buffer);
+      expect(output.worksheets[0]!.getCell('B1').value).toBe(7);
+    });
+
+    it('still rejects a missing cache', async () => {
+      const source = await sourceBuffer(`<c r="B2">${formula}</c>`);
+      await expect(convert(await templateBuffer(), source, { engine: 'js' })).rejects.toMatchObject(
+        { code: 'xl3/cell/formula-no-cache' },
+      );
+    });
+  });
+
   it('reads falsy caches through merged-cell masters', async () => {
     const source = new ExcelJS.Workbook();
     const sheet = source.addWorksheet('Raw');
