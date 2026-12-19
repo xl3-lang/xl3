@@ -46,6 +46,12 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- **A formula cell with no formula text reads its cached value** (#208).
+  A data table master (`<f t="dataTable">`) and a shared-formula cell
+  whose master is missing were read as `[object Object]`, and as a
+  header they named no column. Their cached value is now read like any
+  other formula cache, including `0` and `false`; a missing cache still
+  raises `xl3/cell/formula-no-cache`.
 - **Conditional formatting and data validation follow a block that an
   earlier block moved** (#124). On a sheet with several blocks, a block
   that grows moves the blocks below it, but the ranges written for those

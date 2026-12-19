@@ -585,7 +585,7 @@ export function parseCellValue(cell: ExcelJS.Cell): unknown {
   }
 
   // Formula result
-  if (typeof v === 'object' && isFormulaValue(v)) {
+  if (typeof v === 'object' && isFormulaCell(cell)) {
     // ExcelJS's cell.value copy drops falsy cache values. The result accessor
     // reads the model directly, preserving numeric zero and Boolean false.
     const result = cell.master.result;
@@ -617,8 +617,15 @@ function finiteOrEmpty<T>(value: T): T | '' {
   return typeof value === 'number' ? normalizeFiniteValue(value) : value;
 }
 
-function isFormulaValue(v: object): boolean {
-  return 'formula' in v || 'sharedFormula' in v;
+/**
+ * A formula cell is told by its type, not by the keys of `cell.value`: a
+ * data table master (`<f t="dataTable">`) and a shared-formula slave whose
+ * master is missing carry neither `formula` nor `sharedFormula`, and their
+ * value copy omits a falsy cache entirely (#208, #151). A merged cell reads
+ * as its master.
+ */
+function isFormulaCell(cell: ExcelJS.Cell): boolean {
+  return cell.master.type === ExcelJS.ValueType.Formula;
 }
 
 export function columnSet(headers: string[]): Set<string> {
