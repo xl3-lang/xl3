@@ -133,6 +133,23 @@ describe('compareValues (ADR-0009)', () => {
     expect(compareValues(undefined, null)).toBe(0);
   });
 
+  // #218: an overflowed result is not compared as empty.
+  it.each([Infinity, -Infinity, NaN])('rejects the overflowed number %s', (overflow) => {
+    for (const [a, b] of [
+      [overflow, 0],
+      [0, overflow],
+      [overflow, ''],
+    ]) {
+      expect(() => compareValues(a, b)).toThrow(/^A comparison received a result that overflowed/);
+    }
+    expect(() => compareValues(overflow, 1, '@filter ">"')).toThrow(/^@filter ">" received/);
+  });
+
+  it('still compares the strings "Infinity" and "NaN" as text', () => {
+    expect(compareValues('Infinity', 'Infinity')).toBe(0);
+    expect(compareValues('NaN', 'Infinity')).toBe(1);
+  });
+
   it('orders empty values below non-empty values', () => {
     expect(compareValues('', 'x')).toBe(-1);
     expect(compareValues('x', '')).toBe(1);

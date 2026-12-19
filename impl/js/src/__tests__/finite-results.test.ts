@@ -62,14 +62,69 @@ describe('finite computed values', () => {
     });
   });
 
+  // #218: a comparison or a condition read the overflowed result as empty
+  // and picked the opposite branch: `IF([A] * [A] > 0, ...)` was "small".
+  it.each([
+    'IF([A] * [A] > 0, "big", "small")',
+    'IF([A] * [A] < 0, "neg", "pos")',
+    'IF([A] * [A] = "", "empty", "not")',
+    'IF([A] * [A] != 0, "nonzero", "zero")',
+    'IF([A] * [A], "t", "f")',
+    'IFS([A] * [A] > 0, "big", TRUE, "other")',
+    'IFS(FALSE, "no", [A] * [A], "yes")',
+  ])('rejects a comparison or condition on the overflowed result in %s', async (expression) => {
+    await expect(outputFor(expression, 'General', [1e200])).rejects.toMatchObject({
+      code: 'xl3/eval/operand-coercion',
+      message: expect.stringMatching(/overflowed.*IFEMPTY/),
+    });
+  });
+
+  it('names the operator or function in the message', async () => {
+    for (const [expression, where] of [
+      ['[A] * [A] - 1', 'Operator "-"'],
+      ['IF([A] * [A] >= 1, 1, 0)', 'Operator ">="'],
+      ['IF([A] * [A], 1, 0)', 'The IF() condition'],
+      ['IFS(FALSE, 1, [A] * [A], 2)', 'IFS() condition 2'],
+    ]) {
+      await expect(outputFor(expression!, 'General', [1e200])).rejects.toThrow(where!);
+    }
+  });
+
+  it('rejects an overflowed XLOOKUP lookup value', async () => {
+    const template = new ExcelJS.Workbook();
+    template.addWorksheet('__sources__').addRows([
+      ['name', 'sheet'],
+      ['Rates', 'Rates'],
+    ]);
+    template.addWorksheet('Report').getCell('A1').value =
+      '{{ XLOOKUP([A] * [A], Rates[Key], Rates[Rate], "none") }}';
+    await expect(
+      convertJson(
+        (await template.xlsx.writeBuffer()) as ArrayBuffer,
+        {
+          version: 'xl3-source-json/0.1',
+          sources: {
+            default: { headers: ['A'], rows: [[1e200]] },
+            Rates: { headers: ['Key', 'Rate'], rows: [['', 1]] },
+          },
+        },
+        { engine: 'js' },
+      ),
+    ).rejects.toMatchObject({
+      code: 'xl3/eval/operand-coercion',
+      message: expect.stringContaining('XLOOKUP() lookup value'),
+    });
+  });
+
   it.each([
     ['[A] * [A]', ''],
     ['ROUND([A] * [A], 2)', ''],
     ['TEXT([A] * [A], "0.00")', ''],
     ['IFEMPTY([A] * [A], "none")', 'none'],
+    ['IFEMPTY([A] * [A], 0) + 1', 1],
+    ['IF(IFEMPTY([A] * [A], 0) > 0, "big", "small")', 'small'],
+    ['ISBLANK([A] * [A])', true],
     ['[A] * [A] & "x"', 'x'],
-    ['IF([A] * [A], "t", "f")', 'f'],
-    ['IF([A] * [A] = "", "empty", "not")', 'empty'],
   ])('reads the overflowed result in %s as empty', async (expression, expected) => {
     expect(await outputFor(expression, 'General', [1e200])).toBe(expected);
   });

@@ -68,6 +68,14 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   first cell. The `containsBlanks`, `notContainsBlanks`,
   `containsErrors` and `notContainsErrors` rules are covered too.
   Authored formulas are unchanged (ADR-0040, amended 2026-12-19).
+- **Comparisons and conditions on a result that overflowed are errors**
+  (#218). An overflowed result was compared as empty, which is less than
+  every number: `{{ IF([A] * [A] > 0, "big", "small") }}` with `[A]` =
+  `1e200` gave `"small"`. Comparison operators (in expressions and
+  `@filter`), `IF` and `IFS` conditions and `XLOOKUP` lookup values now
+  raise `xl3/eval/operand-coercion`. Every overflow message names the
+  operator and suggests `IFEMPTY(value, fallback)`, which still reads the
+  result as empty (ADR-0009, amended 2026-12-19).
 - **Arithmetic on a result that overflowed is an error, not a number**
   (#209). An overflowed intermediate result became empty, and the next
   operator read it as 0: `{{ [A] * [A] - 1 }}` with `[A]` = `1e200`
