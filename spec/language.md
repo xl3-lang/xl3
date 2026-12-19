@@ -183,6 +183,7 @@ ADR-0023:
 | Operand type | Coerced value |
 |---|---|
 | Number (finite) | itself |
+| Number that is not finite (a result that overflowed) | error `xl3/eval/operand-coercion` |
 | Boolean | 1 (TRUE) / 0 (FALSE) |
 | Empty (per [Empty Values](./evaluation.md#empty-values)) | 0 |
 | String that parses as a finite number | parsed number |
@@ -316,6 +317,11 @@ The canonical string form of a value is:
 
 Non-finite numbers (`NaN`, `Infinity`, `-Infinity`) MUST NOT arise from
 spec-conformant operations. If they appear, they stringify to `""`.
+A result that overflows, such as `1e200 * 1e200`, is written as an
+empty cell and is empty to every function and comparison, but it is
+not an arithmetic operand: `+`, `-`, `*` and `/` raise
+`xl3/eval/operand-coercion` instead of coercing it to 0 (ADR-0009,
+amended 2026-12-19).
 
 ### Comparison Algorithm
 

@@ -3,6 +3,8 @@
 - **Status:** accepted
 - **Date:** 2026-05-07
 - **Spec target:** XTL 0.1 draft
+- **Amended:** 2026-12-19 — a non-finite number is not an arithmetic
+  operand (see the amendment at the end)
 - **Affects:** language.md, evaluation.md
 - **Extended-By:** [ADR-0017](./0017-source-value-model.md) — closes the deferred Date canonical string form (`YYYY-MM-DD` / `YYYY-MM-DDTHH:mm:ss`, UTC accessors) and adds the Date branch to the comparison algorithm. Read the two ADRs together as the comparison/value-model contract.
 
@@ -195,3 +197,36 @@ result.
   "List Sheets".
 - ADR-0004: reference implementation coupling audit (this ADR closes the
   comparison-operator and string-coercion gaps catalogued there).
+
+## Amendment (2026-12-19) — a non-finite number is not an arithmetic operand
+
+The Decision says that non-finite numbers "stringify to `""` (empty), so
+they propagate the same way an empty value would". ADR-0023 coerces an
+empty arithmetic operand to 0. Read together, an overflowed intermediate
+result turns into a finite, plausible number with no error. Measured on
+the reference implementation for xl3#209 (`main` at `992e981`, source
+value `[A]` = `1e200`):
+
+| Expression | Result |
+|---|---|
+| `[A] * [A]` | empty cell |
+| `[A] * [A] - 1` | `-1` |
+| `([A] * [A]) / 2` | `0` |
+| `SUM([A]) + 5` with two rows of `1e308` | `5` |
+
+ADR-0023 already requires that "both operands MUST coerce to a finite
+number", and its table maps only a finite number to itself.
+
+### Normative rules
+
+1. An arithmetic operator (`+`, `-`, `*`, `/`) whose operand is a
+   non-finite number MUST raise `xl3/eval/operand-coercion`. It MUST NOT
+   coerce the operand to 0 as it does an empty value.
+2. Everywhere else a non-finite number stays empty, as the Decision
+   says: it stringifies to `""`, compares as empty, is falsy, is empty to
+   `IFEMPTY`, formats as `""` in `TEXT`, and is written as an empty
+   cell. A function that receives one as a numeric argument (`ROUND`,
+   `ABS`) returns a non-finite number, so rule 1 still applies to the
+   result.
+3. A result that overflows and is not used by an arithmetic operator,
+   such as the whole of `{{ [A] * [A] }}`, is not an error.
