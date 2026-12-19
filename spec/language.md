@@ -283,6 +283,15 @@ no coercion errors.
 <=
 ```
 
+These six are the only comparison operators. Any other run of operator
+characters where a comparison operator goes, such as Excel's `<>` or
+`=>`, `=<` and `><`, is a syntax error: `@filter` rejects it as
+`xl3/directive/invalid-syntax`, and an `IF()` or `IFS()` condition as
+`xl3/eval/unsupported-syntax`. It is never read as a shorter operator
+followed by the rest of the right operand. Write `!=` for "not equal".
+Operator characters inside a string literal or a `[Column]` name are
+not operators.
+
 ## Comparison and String Coercion
 
 Comparison operators (`=`, `!=`, `>`, `<`, `>=`, `<=`) and the `&`
