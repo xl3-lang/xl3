@@ -1,6 +1,7 @@
 import type ExcelJS from 'exceljs';
 import { isDirectiveExpression } from './directive-parser.js';
 import { xtlError } from './error-codes.js';
+import { headerName } from './header-name.js';
 import { validateJsonSourceRows } from './json-source.js';
 import { normalizeTemplate } from './normalizer.js';
 import { parseTemplate } from './parser.js';
@@ -514,7 +515,7 @@ function buildJsonSourceSchema(
       );
       continue;
     }
-    const header = h.trim();
+    const header = headerName(h);
     if (header === '') {
       diagnostics.push({
         code: 'xl3/source/missing-header',

@@ -177,9 +177,11 @@ name. Two normalization positions:
 
 ### Conformance fixture (added)
 
-- `185-source-header-multiline-newline-normalized` — header cell
+- `196-source-header-multiline-newline-normalized` — header cell
   `"단위:\n원"` produces column name `"단위: 원"`, referenced as
-  `{{ [단위: 원] }}` successfully.
+  `{{ [단위: 원] }}` successfully, and `"Item\n\nName"` produces
+  `"Item Name"`. This amendment planned it as fixture 185, a number
+  that went to another fixture before it was added (xl3#158).
 
 ### Data-row vs header-row asymmetry (intentional)
 

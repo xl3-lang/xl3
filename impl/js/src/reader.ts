@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import type { Row, SourceSpec, ValidationDiagnostic } from './types.js';
 import { isEmpty } from './functions.js';
 import { isXtlError, xtlError } from './error-codes.js';
+import { headerName } from './header-name.js';
 import { loadSourceWorkbook } from './source-workbook.js';
 import { normalizeFiniteValue } from './value-validity.js';
 
@@ -542,7 +543,7 @@ function headerTextCollecting(
 }
 
 function headerText(cell: ExcelJS.Cell): string {
-  return String(parseCellValue(cell) ?? '').trim();
+  return headerName(String(parseCellValue(cell) ?? ''));
 }
 
 function decodeColumn(ref: string): number {
