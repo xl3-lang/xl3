@@ -91,8 +91,31 @@ value is empty. Re-reading via xl3 reads it as empty per ADR-0007.
 If the cell mixes literals: `{{ [Amount] }} won`, the result is
 `" won"` (with the empty number stringified as empty + leading space).
 
+## A result too large to be a number
+
+A calculation can overflow the number range: `{{ [A] * [A] }}` with
+`[A]` = `1e200`, or a `SUM` of very large values. The result is written
+as an **empty cell**, and `IFEMPTY`, `ISBLANK`, `TEXT` and `&` read it
+as empty.
+
+It is not read as empty anywhere it would change a number or a branch.
+Arithmetic, comparisons, `IF`/`IFS` conditions and `XLOOKUP` lookup
+values stop the conversion with `xl3/eval/operand-coercion` instead.
+Otherwise `{{ [A] * [A] - 1 }}` would quietly show `-1`, and
+`{{ IF([A] * [A] > 0, "big", "small") }}` would show `"small"`.
+
+If your data can overflow, decide what the result should be and say so
+with `IFEMPTY`:
+
+```text
+{{ IFEMPTY([A] * [A], 0) - 1 }}                          → -1, by choice
+{{ IF(IFEMPTY([A] * [A], 0) > 0, "big", "small") }}      → "small", by choice
+{{ IFEMPTY([A] * [A], "too large") }}                    → "too large"
+```
+
 ## Spec pointers
 
 - [`spec/evaluation.md`](../../spec/evaluation.md) "Empty Values".
 - ADR-0007 (empty definition), ADR-0008 (truthiness), ADR-0026 (lifecycle).
+- ADR-0009, amendment 2026-12-19 (results that overflow).
 - [Cookbook 02](./02-conditional-cells.md) for the IF/IFEMPTY basics.
