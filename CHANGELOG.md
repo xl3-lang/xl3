@@ -59,6 +59,13 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   now accepts only `=`, `!=`, `>`, `<`, `>=` and `<=` and raises
   `xl3/eval/unsupported-syntax` for any other operator, suggesting `!=`
   for Excel's `<>`. The rule is now stated in `spec/language.md`.
+- **A JSON source reads CRLF and CR as LF** (#159). An `.xlsx` source
+  got ADR-0041's line-end normalization from its XML parser, but a JSON
+  source string kept `\r\n` and `\r`, so the same data compared
+  differently by input format: `IF`, `@filter`, `XLOOKUP` and `@join`
+  saw `"a\r\nb"` and `"a\nb"` as different values. JSON source strings
+  now read CRLF and a lone CR as LF; other whitespace and blank lines are
+  kept.
 - **A formula cell with no formula text reads its cached value** (#208).
   A data table master (`<f t="dataTable">`) and a shared-formula cell
   whose master is missing were read as `[object Object]`, and as a

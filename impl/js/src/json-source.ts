@@ -108,7 +108,11 @@ function toUtcDate(value: string, ctx: string): Date {
 function mapValue(v: Xl3SourceJsonValue, ctx: string): unknown {
   if (v === null) return ''; // ADR-0062: empty
   const t = typeof v;
-  if (t === 'string' || t === 'boolean') return v;
+  // ADR-0041 rules 2-3: CRLF and a lone CR read as LF, as they do from an
+  // .xlsx source, whose XML parser normalizes line ends (#159). Nothing
+  // else about the newlines changes (rule 4).
+  if (t === 'string') return (v as string).replace(/\r\n?/g, '\n');
+  if (t === 'boolean') return v;
   if (t === 'number') {
     if (!Number.isFinite(v)) return fail(`${ctx}: number must be finite (got ${describe(v)})`);
     return v;
