@@ -68,6 +68,15 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   first cell. The `containsBlanks`, `notContainsBlanks`,
   `containsErrors` and `notContainsErrors` rules are covered too.
   Authored formulas are unchanged (ADR-0040, amended 2026-12-19).
+- **Arithmetic on a result that overflowed is an error, not a number**
+  (#209). An overflowed intermediate result became empty, and the next
+  operator read it as 0: `{{ [A] * [A] - 1 }}` with `[A]` = `1e200`
+  gave `-1`, and `{{ SUM([A]) + 5 }}` gave `5`, without an error.
+  `+`, `-`, `*` and `/` now raise `xl3/eval/operand-coercion` with a
+  message that names the overflow, also after `ROUND` or `ABS`. An
+  overflowed result that is not used in arithmetic is still an empty
+  cell, and `TEXT` formats it as `""` instead of `"0.00"` (ADR-0009,
+  amended 2026-12-19).
 - **Conditional formatting and data validation follow a block that an
   earlier block moved** (#124). On a sheet with several blocks, a block
   that grows moves the blocks below it, but the ranges written for those
