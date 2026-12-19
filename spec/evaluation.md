@@ -668,7 +668,7 @@ A source value is one of the following kinds (per ADR-0017):
 |---|---|
 | Missing | Source column does not exist on this row, or the cell is blank. Empty per [Empty Values](#empty-values). |
 | String | Unicode text. Empty per ADR-0007 only when entirely whitespace. |
-| Number | IEEE 754 double. `NaN` and infinities are not produced by spec-conformant operations; they stringify to `""` and flow as empty, except that an arithmetic operator raises `xl3/eval/operand-coercion` on one (ADR-0009, amended 2026-12-19). |
+| Number | IEEE 754 double. `NaN` and infinities are not produced by spec-conformant operations; they stringify to `""` and flow as empty, except that an arithmetic or comparison operator, an `IF`/`IFS` condition and an `XLOOKUP` lookup value raise `xl3/eval/operand-coercion` on one (ADR-0009, amended 2026-12-19). |
 | Boolean | `TRUE` / `FALSE`. |
 | Date | A calendar instant; may or may not carry a time component. |
 

@@ -318,10 +318,12 @@ The canonical string form of a value is:
 Non-finite numbers (`NaN`, `Infinity`, `-Infinity`) MUST NOT arise from
 spec-conformant operations. If they appear, they stringify to `""`.
 A result that overflows, such as `1e200 * 1e200`, is written as an
-empty cell and is empty to every function and comparison, but it is
-not an arithmetic operand: `+`, `-`, `*` and `/` raise
-`xl3/eval/operand-coercion` instead of coercing it to 0 (ADR-0009,
-amended 2026-12-19).
+empty cell, stringifies to `""` and is empty to `IFEMPTY` and
+`ISBLANK`. It is not an operand: an arithmetic or comparison operator,
+an `IF` or `IFS` condition and an `XLOOKUP` lookup value raise
+`xl3/eval/operand-coercion` instead of reading it as empty. Use
+`IFEMPTY(value, fallback)` to replace it first (ADR-0009, amended
+2026-12-19).
 
 ### Comparison Algorithm
 
