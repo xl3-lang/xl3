@@ -143,13 +143,21 @@ export function compareValues(a: unknown, b: unknown): -1 | 0 | 1 {
   return compareCodePoints(canonicalString(a), canonicalString(b));
 }
 
-// ADR-0009: code-point order; `<` on UTF-16 units puts surrogate pairs below U+E000-U+FFFF.
+// ADR-0009: code-point order. `<` on UTF-16 units puts surrogates below U+E000-U+FFFF; moving
+// units >= 0xD800 so surrogates sort last is a bijection, so lone surrogates stay totally ordered.
 function compareCodePoints(a: string, b: string): -1 | 0 | 1 {
   const length = Math.min(a.length, b.length);
   for (let i = 0; i < length; i++) {
-    if (a.charCodeAt(i) !== b.charCodeAt(i)) return a.codePointAt(i)! < b.codePointAt(i)! ? -1 : 1;
+    const ua = a.charCodeAt(i);
+    const ub = b.charCodeAt(i);
+    if (ua !== ub) return codePointRank(ua) < codePointRank(ub) ? -1 : 1;
   }
   return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
+}
+
+function codePointRank(unit: number): number {
+  if (unit < 0xd800) return unit;
+  return unit >= 0xe000 ? unit - 0x800 : unit + 0x2000;
 }
 
 /**
