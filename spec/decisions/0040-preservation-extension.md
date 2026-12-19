@@ -7,6 +7,9 @@
   with several blocks (see the amendment at the end)
 - **Amended:** 2026-12-14 — where a block's range goes when the block
   itself moved (see the second amendment at the end)
+- **Amended:** 2026-12-19 — a formula the file derives from the range's
+  first cell is not an authored formula (see the third amendment at the
+  end)
 - **Date:** 2026-05-18
 - **Spec target:** XTL 0.1
 - **Affects:** ADR-0036 (template feature preservation matrix),
@@ -423,3 +426,74 @@ amendment gives for the column test.
 - Ports MUST test containment in template coordinates on a sheet with
   several blocks. A port that tests against output rows reproduces the
   table above.
+
+## Amendment (2026-12-19) — a formula the file derives moves with its range
+
+Rule 6 of the second amendment exempts a rule whose formula names a
+relative row, because moving its range without rewriting the formula
+would make each cell test another row, and an authored formula is never
+rewritten (ADR-0046). Its consequences already name a shape that the
+exemption catches by accident: a rule type whose formula the file
+derives from the range's first cell.
+
+A `containsText` rule ("Cell contains *Al*") is stored with the formula
+`NOT(ISERROR(SEARCH("Al",A2)))` for a range that starts on `A2`. Excel
+writes that formula from the rule's text; the author wrote none. The
+`timePeriod` rules ("A date occurring last week") and the
+`containsBlanks`, `notContainsBlanks`, `containsErrors` and
+`notContainsErrors` rules are stored the same way. Measured on the
+reference implementation for xl3#145 (`main` at `992e981`): an
+`@filter` row on row 1, a data row on row 2 with a `containsText` rule
+for *Al*, and the records Alpha, Beta and Gamma.
+
+| Rule | Output range | Its formula |
+|---|---|---|
+| `cellIs` = "Alpha" (constant) | `A1:A3` | `"Alpha"` |
+| `containsText` *Al* | `A2` | `SEARCH("Al",A2)` |
+| `timePeriod` last week | `A2` | `ROUNDDOWN(A2,0)` |
+
+The `containsText` rule tests Beta only, and Alpha, which contains
+*Al*, is not formatted. The same rule on a template with no directive
+row covers `A1:A3`.
+
+A derived formula names the range's first cell, and a rule formula is
+read relative to that cell, so it means "this cell" wherever the range
+is. Naming the range's new first cell keeps exactly what it tests.
+
+### Normative rules (third amendment)
+
+7. A rule's formula is **derived** when the rule is a `containsText`,
+   `containsBlanks`, `notContainsBlanks`, `containsErrors`,
+   `notContainsErrors` or `timePeriod` rule and every reference in the
+   formula, outside string literals, is the first cell of the rule's
+   range written relative (`A2`, not `$A$2`): no other cell, no range,
+   no whole row or column, no other sheet. The first cell of a `sqref`
+   is the top-left cell of its first sub-range.
+8. A derived formula does not make its rule exempt under rule 6. When
+   the range moves (with a block under rule 2, or off a removed
+   directive row), every reference to the old first cell MUST be
+   replaced by the range's new first cell. No other text of the
+   formula changes. A removed block's derived rule goes with it
+   (rule 3).
+9. A formula that is not derived is authored: rule 6 and ADR-0046 apply
+   to it unchanged. One authored rule that names a relative row still
+   keeps every rule of its `conditionalFormatting` element in place,
+   derived rules included.
+
+### Consequences (third amendment)
+
+- The second of the "two shapes" that the second amendment lists as
+  keeping its defect is resolved. The first, a constant rule that
+  shares its element with an authored relative-row rule, is unchanged.
+- This is the one case in which the reference implementation changes a
+  rule's formula text. It changes only the reference that the file
+  itself generated, to the value the file would generate for the new
+  range.
+- `beginsWith`, `endsWith` and `notContainsText` rules also have derived
+  formulas, but the reference implementation's library does not write
+  those rule types at all, with or without a directive row. That is a
+  separate preservation defect; rule 7 covers them once they are written.
+- The rules are pinned by the reference implementation's own tests
+  (`derived-cf-formulas.test.ts`, `range-extension.test.ts`). **No
+  conformance fixture pins this amendment**, as with the first two.
+
