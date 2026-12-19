@@ -140,9 +140,16 @@ export function compareValues(a: unknown, b: unknown): -1 | 0 | 1 {
     return ta < tb ? -1 : ta > tb ? 1 : 0;
   }
 
-  const sa = canonicalString(a);
-  const sb = canonicalString(b);
-  return sa < sb ? -1 : sa > sb ? 1 : 0;
+  return compareCodePoints(canonicalString(a), canonicalString(b));
+}
+
+// ADR-0009: code-point order; `<` on UTF-16 units puts surrogate pairs below U+E000-U+FFFF.
+function compareCodePoints(a: string, b: string): -1 | 0 | 1 {
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a.charCodeAt(i) !== b.charCodeAt(i)) return a.codePointAt(i)! < b.codePointAt(i)! ? -1 : 1;
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
 }
 
 /**

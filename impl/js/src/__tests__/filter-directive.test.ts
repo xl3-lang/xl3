@@ -13,6 +13,9 @@ import { isXtlError } from '../error-codes.js';
  *
  * #135: `in` / `!in` compared `String(value)` against `String(cell)`, not
  * canonical strings, so a Boolean `true` never matched a list entry `TRUE`.
+ *
+ * #192: `>` / `<` and `@sort` ordered text by UTF-16 code unit, not by
+ * code point, so a supplementary-plane character sorted below U+E000-U+FFFF.
  */
 
 type Cell = ExcelJS.CellValue;
@@ -71,6 +74,29 @@ describe('#132 @filter operators', () => {
       expect(await errorCode(filtered(op))).toBe('xl3/directive/invalid-syntax');
     },
   );
+});
+
+describe('#192 @filter and @sort order text by code point', () => {
+  // 😀 is U+1F600; its UTF-16 high surrogate 0xD83D sorts below U+FEFF and U+FF3A.
+  const names = { headers: ['Name'], rows: [['Ｚ'], ['😀'], ['a'], ['\uFEFF']] };
+
+  it.each([
+    ['>', ['😀']],
+    ['<', ['a', '\uFEFF']],
+  ])('@filter %s "Ｚ" keeps the matching rows', async (op, expected) => {
+    expect(await render([[`{{ @filter [Name] ${op} "Ｚ" }}`], ['{{ [Name] }}']], names)).toEqual(
+      expected,
+    );
+  });
+
+  it.each([
+    ['asc', ['a', '\uFEFF', 'Ｚ', '😀']],
+    ['desc', ['😀', 'Ｚ', '\uFEFF', 'a']],
+  ])('@sort %s orders the rows', async (order, expected) => {
+    expect(await render([[`{{ @sort [Name] ${order} }}`], ['{{ [Name] }}']], names)).toEqual(
+      expected,
+    );
+  });
 });
 
 describe('#135 @filter list membership', () => {

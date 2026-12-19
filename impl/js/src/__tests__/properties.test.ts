@@ -145,6 +145,55 @@ describe('properties — value model invariants', () => {
   });
 });
 
+// Characters from ASCII letters, U+E000-U+FFFF and the supplementary
+// planes: the ranges where UTF-16 unit order and code-point order
+// disagree. Letters only, length >= 1, so no string is empty or
+// number-like and every pair reaches compareValues's string branch.
+function randomText(rng: () => number): string {
+  const length = 1 + Math.floor(rng() * 4);
+  let s = '';
+  for (let i = 0; i < length; i++) {
+    const range = pick(rng, [
+      [0x41, 0x5a],
+      [0x61, 0x7a],
+      [0xe000, 0xffff],
+      [0x10000, 0x10ffff],
+    ]);
+    s += String.fromCodePoint(range[0]! + Math.floor(rng() * (range[1]! - range[0]! + 1)));
+  }
+  return s;
+}
+
+function codePoints(s: string): string {
+  return Array.from(s, (c) => 'U+' + c.codePointAt(0)!.toString(16).toUpperCase()).join(' ');
+}
+
+function codePointOrder(a: string, b: string): number {
+  const pa = Array.from(a, (c) => c.codePointAt(0)!);
+  const pb = Array.from(b, (c) => c.codePointAt(0)!);
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    if (pa[i] !== pb[i]) return Math.sign(pa[i]! - pb[i]!);
+  }
+  return Math.sign(pa.length - pb.length);
+}
+
+describe('properties — text order (ADR-0009)', () => {
+  it('compareValues orders strings by Unicode code point', () => {
+    for (let i = 0; i < ITERATIONS; i++) {
+      const rng = makeRng(i * 0x2545f491);
+      const a = randomText(rng);
+      // Half the pairs share a prefix (up to all of `a`, cut on code points)
+      // so the difference falls past index 0 or in the length.
+      const chars = Array.from(a);
+      const prefix = chars.slice(0, Math.floor(rng() * (chars.length + 1))).join('');
+      const b = rng() < 0.5 ? randomText(rng) : prefix + randomText(rng);
+      expect(compareValues(a, b), `a=${codePoints(a)} b=${codePoints(b)}`).toBe(
+        codePointOrder(a, b),
+      );
+    }
+  });
+});
+
 describe('properties — comparison transitivity (sampled)', () => {
   // Transitivity over THREE random values. With N=200 cases and 3
   // values each, this samples 600 triples — enough to catch a class
