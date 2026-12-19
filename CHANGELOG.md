@@ -52,6 +52,12 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   header they named no column. Their cached value is now read like any
   other formula cache, including `0` and `false`; a missing cache still
   raises `xl3/cell/formula-no-cache`.
+- **A source cell with a hyperlink reads as its value** (#161). The
+  link wrapper was passed through as the value, so the cell rendered as
+  `[object Object]` and compared unequal to its own text. The cell now
+  reads as the same value without a link: text, a number, a date under a
+  date format, a Boolean, rich text, or a formula's cached result. The
+  link itself is not carried to the output.
 - **Conditional formatting and data validation follow a block that an
   earlier block moved** (#124). On a sheet with several blocks, a block
   that grows moves the blocks below it, but the ranges written for those
