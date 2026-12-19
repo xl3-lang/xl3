@@ -44,6 +44,36 @@ describe('finite computed values', () => {
     );
   }
 
+  // #209: an overflowed result used to become empty, which the next
+  // operator coerced to 0: `[A] * [A] - 1` gave -1 without an error.
+  it.each([
+    ['[A] * [A] - 1', [1e200]],
+    ['1 + [A] * [A]', [1e200]],
+    ['([A] * [A]) / 2', [1e200]],
+    ['[A] * [A] * 0', [1e200]],
+    ['SUM([A]) + 5', [1e308, 1e308]],
+    ['SUM([A]) * 1', [1e308, 1e308]],
+    ['ROUND([A] * [A], 2) + 1', [1e200]],
+    ['ABS([A] * [A]) + 1', [1e200]],
+  ])('rejects arithmetic on the overflowed result in %s', async (expression, values) => {
+    await expect(outputFor(expression, 'General', values)).rejects.toMatchObject({
+      code: 'xl3/eval/operand-coercion',
+      message: expect.stringContaining('overflowed'),
+    });
+  });
+
+  it.each([
+    ['[A] * [A]', ''],
+    ['ROUND([A] * [A], 2)', ''],
+    ['TEXT([A] * [A], "0.00")', ''],
+    ['IFEMPTY([A] * [A], "none")', 'none'],
+    ['[A] * [A] & "x"', 'x'],
+    ['IF([A] * [A], "t", "f")', 'f'],
+    ['IF([A] * [A] = "", "empty", "not")', 'empty'],
+  ])('reads the overflowed result in %s as empty', async (expression, expected) => {
+    expect(await outputFor(expression, 'General', [1e200])).toBe(expected);
+  });
+
   it('does not overflow intermediate decimal scaling in ROUND', async () => {
     expect(await outputFor('ROUND(1.25, 309)')).toBe(1.25);
     expect(await outputFor('ROUND(1.25, -309)')).toBe(0);

@@ -56,6 +56,9 @@ const TRIM_ADR_0007_EDGES_RE = new RegExp(
 
 export function isEmpty(v: unknown): boolean {
   if (v === null || v === undefined) return true;
+  // ADR-0009: a nonfinite number (an overflowed result) flows as empty.
+  // It is kept as a number so that arithmetic can reject it (#209).
+  if (typeof v === 'number') return !Number.isFinite(v);
   if (typeof v === 'string') {
     if (v === '') return true;
     return v.replace(ZERO_WIDTH_RE, '\x01').trim() === '';
@@ -68,7 +71,7 @@ export function isEmpty(v: unknown): boolean {
 // "0" and "false") are truthy.
 export function isTruthy(v: unknown): boolean {
   if (v === false) return false;
-  if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'number') return Number.isFinite(v) && v !== 0;
   if (isEmpty(v)) return false;
   return true;
 }
@@ -293,9 +296,17 @@ const COERCIBLE_NUMBER_RE = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 // ADR-0023: strict numeric coercion for arithmetic operators. Unlike
 // `toNumber` (which silently returns 0 for non-numeric input — used
 // by aggregates), this helper throws when an operand cannot be
-// coerced to a finite number. Empty values coerce to 0 per Excel.
+// coerced to a finite number. Empty values coerce to 0 per Excel; an
+// overflowed result does not, or `[A] * [A] - 1` would be -1 (#209).
 function toNumberOrThrow(v: unknown, op: string): number {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'number') {
+    if (Number.isFinite(v)) return v;
+    throw xtlError(
+      'xl3/eval/operand-coercion',
+      `Operator "${op}" received a result that overflowed the number range; ` +
+        'an overflowed result can only be written as an empty cell, not used in arithmetic',
+    );
+  }
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (isEmpty(v)) return 0;
   if (typeof v === 'string') {
@@ -334,10 +345,12 @@ function describeOperand(v: unknown): string {
 export const functions: Record<string, (...args: unknown[]) => unknown> = {
   // ADR-0023: arithmetic operators require both operands to coerce
   // to a finite number. Failure is `xl3/eval/operand-coercion`.
-  // Empty values coerce to 0 (Excel-compatible).
-  add: (a, b) => normalizeFiniteValue(toNumberOrThrow(a, '+') + toNumberOrThrow(b, '+')),
-  sub: (a, b) => normalizeFiniteValue(toNumberOrThrow(a, '-') - toNumberOrThrow(b, '-')),
-  mul: (a, b) => normalizeFiniteValue(toNumberOrThrow(a, '*') * toNumberOrThrow(b, '*')),
+  // Empty values coerce to 0 (Excel-compatible). A result that
+  // overflows is returned as it is: it reads as empty (`isEmpty`) and is
+  // written as an empty cell, but a further operator rejects it (#209).
+  add: (a, b) => toNumberOrThrow(a, '+') + toNumberOrThrow(b, '+'),
+  sub: (a, b) => toNumberOrThrow(a, '-') - toNumberOrThrow(b, '-'),
+  mul: (a, b) => toNumberOrThrow(a, '*') * toNumberOrThrow(b, '*'),
   div: (a, b) => {
     const d = toNumberOrThrow(b, '/');
     // ADR-0025: division by zero produces an Excel-style #DIV/0!
@@ -347,7 +360,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     // cell value. canonicalString returns "#DIV/0!" so the marker
     // also flows through `&` and other contexts as a readable string.
     if (d === 0) return DIV_ZERO_ERROR;
-    return normalizeFiniteValue(toNumberOrThrow(a, '/') / d);
+    return toNumberOrThrow(a, '/') / d;
   },
   concat: (...parts) => parts.map((p) => canonicalString(p)).join(''),
 
@@ -368,7 +381,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (!Array.isArray(arr)) return 0;
     const f = field as string;
     assertField(arr, f);
-    return normalizeFiniteValue(arr.reduce((sum, row) => sum + toNumber(row[f]), 0));
+    return arr.reduce((sum, row) => sum + toNumber(row[f]), 0);
   },
 
   avgRows: (rows, field) => {
@@ -383,7 +396,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     // overflows, average scaled values so a representable mean survives.
     const scale = arr.reduce((max, row) => Math.max(max, Math.abs(toNumber(row[f]))), 0);
     const scaledSum = arr.reduce((total, row) => total + toNumber(row[f]) / scale, 0);
-    return normalizeFiniteValue((scaledSum / arr.length) * scale);
+    return (scaledSum / arr.length) * scale;
   },
 
   minRows: (rows, field) => {
@@ -391,9 +404,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (!Array.isArray(arr) || arr.length === 0) return 0;
     const f = field as string;
     assertField(arr, f);
-    return normalizeFiniteValue(
-      arr.reduce((min, row) => Math.min(min, toNumber(row[f])), Infinity),
-    );
+    return arr.reduce((min, row) => Math.min(min, toNumber(row[f])), Infinity);
   },
 
   maxRows: (rows, field) => {
@@ -401,9 +412,7 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     if (!Array.isArray(arr) || arr.length === 0) return 0;
     const f = field as string;
     assertField(arr, f);
-    return normalizeFiniteValue(
-      arr.reduce((max, row) => Math.max(max, toNumber(row[f])), -Infinity),
-    );
+    return arr.reduce((max, row) => Math.max(max, toNumber(row[f])), -Infinity);
   },
 
   countRows: (rows, field) => {
@@ -453,7 +462,9 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     // JS Math.round is half-to-+Infinity, so it cannot be used for negative .5 cases.
     const n = toNumber(v);
     const p = Math.pow(10, toNumber(places));
-    if (!Number.isFinite(n)) return '';
+    // An overflowed argument stays overflowed rather than becoming empty,
+    // which a later operator would read as 0 (#209).
+    if (!Number.isFinite(n)) return n;
     if (p === Infinity) return n;
     if (p === 0) return 0;
     const scaled = n * p;
@@ -461,10 +472,10 @@ export const functions: Record<string, (...args: unknown[]) => unknown> = {
     // number's own precision, so scaling cannot change the rounded value.
     if (!Number.isFinite(scaled)) return n;
     const rounded = scaled >= 0 ? Math.floor(scaled + 0.5) : -Math.floor(-scaled + 0.5);
-    return normalizeFiniteValue(rounded / p);
+    return rounded / p;
   },
 
-  ABS: (v) => normalizeFiniteValue(Math.abs(toNumber(v))),
+  ABS: (v) => Math.abs(toNumber(v)),
 
   TEXT: (v, fmt) => {
     const f = String(fmt);
@@ -721,6 +732,8 @@ function formatNumber(v: unknown, fmt: string): string | null {
   if (!['0', '#,##0', '0.00', '#,##0.00'].includes(fmt)) return null;
 
   const n = toNumber(v);
+  // ADR-0009: an overflowed number formats as empty, not as "Infinity".
+  if (!Number.isFinite(n)) return '';
   const isNeg = n < 0;
   const abs = Math.abs(n);
   const decimals = fmt.endsWith('.00') ? 2 : 0;
