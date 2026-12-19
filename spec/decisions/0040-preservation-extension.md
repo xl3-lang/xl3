@@ -463,12 +463,13 @@ is. Naming the range's new first cell keeps exactly what it tests.
 ### Normative rules (third amendment)
 
 7. A rule's formula is **derived** when the rule is a `containsText`,
-   `containsBlanks`, `notContainsBlanks`, `containsErrors`,
-   `notContainsErrors` or `timePeriod` rule and every reference in the
-   formula, outside string literals, is the first cell of the rule's
-   range written relative (`A2`, not `$A$2`): no other cell, no range,
-   no whole row or column, no other sheet. The first cell of a `sqref`
-   is the top-left cell of its first sub-range.
+   `notContainsText`, `beginsWith`, `endsWith`, `containsBlanks`,
+   `notContainsBlanks`, `containsErrors`, `notContainsErrors` or
+   `timePeriod` rule and every reference in the formula, outside string
+   literals, is the first cell of the rule's range written relative
+   (`A2`, not `$A$2`): no other cell, no range, no whole row or column,
+   no other sheet. The first cell of a `sqref` is the top-left cell of
+   its first sub-range.
 8. A derived formula does not make its rule exempt under rule 6. When
    the range moves (with a block under rule 2, or off a removed
    directive row), every reference to the old first cell MUST be
@@ -489,10 +490,11 @@ is. Naming the range's new first cell keeps exactly what it tests.
   rule's formula text. It changes only the reference that the file
   itself generated, to the value the file would generate for the new
   range.
-- `beginsWith`, `endsWith` and `notContainsText` rules also have derived
-  formulas, but the reference implementation's library does not write
-  those rule types at all, with or without a directive row. That is a
-  separate preservation defect; rule 7 covers them once they are written.
+- `beginsWith` (`LEFT(A2,LEN("Al"))="Al"`), `endsWith` and
+  `notContainsText` rules have derived formulas too. Until xl3#217 the
+  reference implementation's library did not write those rule types at
+  all, with or without a directive row, against ADR-0036 row 2; it now
+  writes them, and rule 7 names them.
 - The rules are pinned by the reference implementation's own tests
   (`derived-cf-formulas.test.ts`, `range-extension.test.ts`). **No
   conformance fixture pins this amendment**, as with the first two.
