@@ -1,0 +1,5 @@
+description: A source header cell's run of line ends becomes one space and the name is trimmed, so "단위:\n원" is the column `단위: 원` and "Item\n\nName" is `Item Name`; templates reference the spaced names (ADR-0041 amendment 2026-05-22).
+spec_section: ADR-0041 amendment 2026-05-22, evaluation.md Source Value Model
+spec_version: "0.1"
+tags: [adr-0041, source-header, multi-line]
+verified_by: [hand]

@@ -1,10 +1,10 @@
 # Conformance dashboard
 
-_Generated 2026-12-14T06:11:16.971Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
+_Generated 2026-12-19T10:35:13.289Z by `conformance/scripts/dashboard.mjs`. Do not hand-edit; regenerate with `node conformance/scripts/dashboard.mjs`._
 
 ## Reference implementation
 
-**xl3-js** 1.0.0-rc.3 — 193/193 pass (100.0%); 0 fail, 0 error, 0 skip
+**xl3-js** 1.0.0-rc.3 — 194/194 pass (100.0%); 0 fail, 0 error, 0 skip
 
 ## External implementations
 
@@ -48,7 +48,7 @@ _Generated 2026-12-14T06:11:16.971Z by `conformance/scripts/dashboard.mjs`. Do n
 | ADR-0038 | 11 | 11 | 0 | 0 | 0 |
 | ADR-0039 | 1 | 1 | 0 | 0 | 0 |
 | ADR-0040 | 2 | 2 | 0 | 0 | 0 |
-| ADR-0041 | 1 | 1 | 0 | 0 | 0 |
+| ADR-0041 | 2 | 2 | 0 | 0 | 0 |
 | ADR-0043 | 2 | 2 | 0 | 0 | 0 |
 | ADR-0044 | 1 | 1 | 0 | 0 | 0 |
 | ADR-0046 | 2 | 2 | 0 | 0 | 0 |
@@ -265,6 +265,7 @@ _Generated 2026-12-14T06:11:16.971Z by `conformance/scripts/dashboard.mjs`. Do n
 | 193-coerce-infinity-rejected | pass | — | — |
 | 194-coerce-leading-plus-rejected | pass | — | — |
 | 195-coerce-trailing-text-rejected | pass | — | — |
+| 196-source-header-multiline-newline-normalized | pass | — | — |
 
 ## How to add a port
 

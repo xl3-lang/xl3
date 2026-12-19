@@ -76,6 +76,15 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
   written one and a collision is resolved in the plan as for long ASCII
   names. A name that starts or ends with an apostrophe, or is `History`,
   which the writer rejected, now gets `_` in that place or appended.
+- **A source header's line ends name its column with spaces** (#158).
+  A header cell wrapped with Alt+Enter, such as `"단위:\n원"`, kept its
+  line end in the column name, which no `[...]` reference can contain, so
+  `{{ [단위: 원] }}` raised `xl3/source/unknown-column`. As ADR-0041's
+  2026-05-22 amendment requires, each run of CRLF, CR or LF in a header
+  now becomes one space before trimming, in the `.xlsx` and JSON readers
+  and in validation alike; duplicate, empty and reserved names are
+  checked after that, so `"A\nB"` and `"A B"` are one name twice.
+  Conformance fixture 196 pins it; the corpus is 194 fixtures.
 - **A formula cell with no formula text reads its cached value** (#208).
   A data table master (`<f t="dataTable">`) and a shared-formula cell
   whose master is missing were read as `[object Object]`, and as a
