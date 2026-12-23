@@ -34,8 +34,10 @@ import {
   extendRangesForExpansion,
   placeRangesForBlocks,
   removeRowsFromRanges,
+  restoreOutsideCells,
   sanitizeFilename,
   sanitizeSheetName,
+  type OutsideCellSnapshot,
   type WorkbookDocument,
 } from './excel-document.js';
 
@@ -649,14 +651,7 @@ export class Renderer {
         ? detachOutsideMerges(sheet, st.dataStartRow, colStart, colEnd, movesWithBlock)
         : undefined;
 
-    type OutsideCellSnap = {
-      row: number;
-      col: number;
-      value: ExcelJS.CellValue;
-      style: Partial<ExcelJS.Style>;
-      height?: number;
-    };
-    const outsideSnapshots: OutsideCellSnap[] = [];
+    const outsideSnapshots: OutsideCellSnapshot[] = [];
 
     if (hasColScope && insertCount > 0) {
       // ADR-0066: snapshot outside-block cells so they can be restored
@@ -684,7 +679,6 @@ export class Renderer {
             col: colNumber,
             value: cell.value,
             style: cell.style ? { ...cell.style } : {},
-            height: row.height,
           });
         });
       });
@@ -748,24 +742,7 @@ export class Renderer {
     // positions. The splice shifted them down by `insertCount`; clear
     // the shifted cells and rewrite them at the snapshot's original row.
     // (Step 6 — the ADR-0040 range sweep — runs after this block.)
-    if (outsideSnapshots.length > 0) {
-      for (const snap of outsideSnapshots) {
-        // Clear the shifted position so the cell doesn't appear twice.
-        // Style must be wiped along with the value — leaving the moved
-        // borders/fills behind renders a style-only ghost copy of the
-        // outside block below the expanded data.
-        const shifted = sheet.getRow(snap.row + insertCount).getCell(snap.col);
-        shifted.value = null;
-        shifted.style = {};
-        // Restore at the original position
-        const orig = sheet.getRow(snap.row).getCell(snap.col);
-        orig.value = snap.value;
-        if (snap.style && Object.keys(snap.style).length > 0) {
-          orig.style = { ...snap.style };
-        }
-      }
-    }
-
+    restoreOutsideCells(sheet, outsideSnapshots, insertCount);
     restoreOutsideMerges?.();
 
     // 6. ADR-0040 (ROADMAP G5): stretch conditional-formatting and
@@ -885,13 +862,7 @@ export class Renderer {
     // ADR-0066: snapshot outside-block cells before splice (same as
     // renderDataRows). Outside cells in rows ≥ first-shift-point will be
     // shifted by the splice; we restore them to their original rows.
-    type OutsideCellSnap = {
-      row: number;
-      col: number;
-      value: ExcelJS.CellValue;
-      style: Partial<ExcelJS.Style>;
-    };
-    const outsideSnapshots: OutsideCellSnap[] = [];
+    const outsideSnapshots: OutsideCellSnapshot[] = [];
     const insertDelta = totalOutputRows - templateRowCount; // can be ±
     const restoreOutsideMerges =
       hasColScope && insertDelta !== 0
@@ -998,21 +969,7 @@ export class Renderer {
     }
 
     // ADR-0066: restore outside-block cells to ORIGINAL row positions.
-    if (outsideSnapshots.length > 0) {
-      for (const snap of outsideSnapshots) {
-        // Clear value AND style at the shifted position — see
-        // renderDataRows step 5 (style-only ghost otherwise).
-        const shifted = sheet.getRow(snap.row + insertDelta).getCell(snap.col);
-        shifted.value = null;
-        shifted.style = {};
-        const orig = sheet.getRow(snap.row).getCell(snap.col);
-        orig.value = snap.value;
-        if (snap.style && Object.keys(snap.style).length > 0) {
-          orig.style = { ...snap.style };
-        }
-      }
-    }
-
+    restoreOutsideCells(sheet, outsideSnapshots, insertDelta);
     restoreOutsideMerges?.();
 
     // ADR-0040 (ROADMAP G5), grouped path. The delta here counts the
