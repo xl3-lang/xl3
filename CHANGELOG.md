@@ -46,6 +46,15 @@ separately in [spec/STABILITY.md](./spec/STABILITY.md).
 
 ### Fixed
 
+- **A moved footer merge no longer loses its value to a cell beside the
+  block** (#202). A footer merge that starts in a block column and
+  reaches past the block, such as `B2:D2` under `A1:B1`, moves down as
+  the block grows. When it reached the row of a cell beside the block,
+  that cell's value replaced the footer's without an error. The two
+  cannot both be kept, so rendering now fails with `xl3/block/overlap`,
+  as it already did when a merge moved up. An empty cell that only has a
+  style, its own or its column's, could also clear the footer value on a
+  sheet with two or more empty blocks; the footer is now kept.
 - **Strings order by Unicode code point** (#192). Comparison operators,
   `@filter` and `@sort` compared strings by UTF-16 code unit, which puts
   a character outside the Basic Multilingual Plane, such as an emoji,

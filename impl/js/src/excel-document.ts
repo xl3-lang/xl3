@@ -785,6 +785,48 @@ export function detachOutsideMerges(
   };
 }
 
+export interface OutsideCellSnapshot {
+  row: number;
+  col: number;
+  value: ExcelJS.CellValue;
+  style: Partial<ExcelJS.Style>;
+}
+
+/**
+ * ADR-0066: put cells beside a block back on their authored rows after a
+ * splice shifted them by `delta`.
+ *
+ * A merge that moved with the block can now cover an authored address.
+ * ExcelJS writes a merge slave's value to its master, so restoring there
+ * would replace the merge's own value (#202). A cell with a value is an
+ * overlap; an empty styled cell has nothing to keep under the merge.
+ */
+export function restoreOutsideCells(
+  sheet: ExcelJS.Worksheet,
+  snapshots: readonly OutsideCellSnapshot[],
+  delta: number,
+): void {
+  for (const snap of snapshots) {
+    // Clear the shifted position so the cell doesn't appear twice.
+    // Style must be wiped along with the value — leaving the moved
+    // borders/fills behind renders a style-only ghost copy of the
+    // outside block below the expanded data.
+    const shifted = sheet.getRow(snap.row + delta).getCell(snap.col);
+    shifted.value = null;
+    shifted.style = {};
+    const orig = sheet.getRow(snap.row).getCell(snap.col);
+    if (orig.isMerged) {
+      if (snap.value === null) continue;
+      throw xtlError(
+        'xl3/block/overlap',
+        `Moving the merged range at ${sheet.name}!${orig.master.address} would overwrite outside cell ${orig.address}`,
+      );
+    }
+    orig.value = snap.value;
+    if (Object.keys(snap.style).length > 0) orig.style = { ...snap.style };
+  }
+}
+
 /** Restoring a merge must not discard data rendered or moved into its range. */
 function mergeWithoutOverwriting(sheet: ExcelJS.Worksheet, merge: DetachedMerge): void {
   for (let row = merge.top; row <= merge.bottom; row++) {
