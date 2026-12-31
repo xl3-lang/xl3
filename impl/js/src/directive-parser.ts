@@ -1,6 +1,6 @@
 import type { Directive, FilterOp } from './types.js';
 import { xtlError } from './error-codes.js';
-import { splitCommaArgs } from './normalizer.js';
+import { splitCommaArgs, SUBTOTAL_BODY_RE } from './normalizer.js';
 
 const DIRECTIVE_RE = /^@(filter|sort|top|repeat|source|join|group|block)\b/i;
 const SOURCE_NAME_RE = /^[A-Za-z0-9_]+$/;
@@ -10,9 +10,6 @@ const SOURCE_NAME_RE = /^[A-Za-z0-9_]+$/;
 // rows) but the parsed result is the inner aggregate, marked as
 // group-scoped.
 const SUBTOTAL_PREFIX_RE = /^@subtotal\b/i;
-// Match the final ')' since a column name can contain ')'. The argument
-// check below still requires a single column reference or an empty COUNT().
-const SUBTOTAL_BODY_RE = /^@subtotal\s+(SUM|COUNT|AVERAGE|AVG|MIN|MAX)\s*\((.*)\)$/is;
 
 export function isDirectiveExpression(expr: string): boolean {
   return DIRECTIVE_RE.test(expr.trim());
@@ -141,8 +138,8 @@ function colLettersToNumber(letters: string): number {
 }
 
 function parseGroup(body: string): Directive {
-  const parts = splitCommaArgs(body).filter((s) => s.length > 0);
-  if (parts.length === 0) {
+  const parts = splitCommaArgs(body);
+  if (parts.every((part) => part === '')) {
     throw xtlError('xl3/group/missing-key', '@group requires at least one column key');
   }
   const keys: string[] = [];
