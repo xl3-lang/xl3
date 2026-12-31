@@ -1,5 +1,6 @@
 import type { Directive, FilterOp } from './types.js';
 import { xtlError } from './error-codes.js';
+import { splitCommaArgs, SUBTOTAL_BODY_RE } from './normalizer.js';
 
 const DIRECTIVE_RE = /^@(filter|sort|top|repeat|source|join|group|block)\b/i;
 const SOURCE_NAME_RE = /^[A-Za-z0-9_]+$/;
@@ -9,7 +10,6 @@ const SOURCE_NAME_RE = /^[A-Za-z0-9_]+$/;
 // rows) but the parsed result is the inner aggregate, marked as
 // group-scoped.
 const SUBTOTAL_PREFIX_RE = /^@subtotal\b/i;
-const SUBTOTAL_BODY_RE = /^@subtotal\s+(SUM|COUNT|AVERAGE|AVG|MIN|MAX)\s*\(\s*([^)]*)\s*\)\s*$/i;
 
 export function isDirectiveExpression(expr: string): boolean {
   return DIRECTIVE_RE.test(expr.trim());
@@ -138,16 +138,8 @@ function colLettersToNumber(letters: string): number {
 }
 
 function parseGroup(body: string): Directive {
-  if (body === '') {
-    throw xtlError('xl3/group/missing-key', '@group requires at least one column key');
-  }
-  // Split on `,` while respecting bracket pairs (keys are always
-  // [Col] forms, no nesting). Lightweight split is safe here.
-  const parts = body
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  if (parts.length === 0) {
+  const parts = splitCommaArgs(body);
+  if (parts.every((part) => part === '')) {
     throw xtlError('xl3/group/missing-key', '@group requires at least one column key');
   }
   const keys: string[] = [];

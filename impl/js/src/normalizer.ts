@@ -22,6 +22,10 @@ const EXCEL_AGGREGATE_NAMES = new Set(['SUM', 'AVERAGE', 'AVG', 'MIN', 'MAX']);
 // references.
 const STATIC_CONTEXT_CALLS = new Set(['SUM', 'AVERAGE', 'AVG', 'MIN', 'MAX', 'COUNT', 'XLOOKUP']);
 
+// Shared with directive validation. Only the final ')' closes the call:
+// a column name may itself contain ')'.
+export const SUBTOTAL_BODY_RE = /^@subtotal\s+(SUM|COUNT|AVERAGE|AVG|MIN|MAX)\s*\((.*)\)$/is;
+
 // #128: an aggregate call wherever it sits in an expression. Per ADR-0059
 // its argument is exactly one column reference, so the call has a fixed
 // shape. The reference feeds the aggregate's row set — it is not a
@@ -140,18 +144,10 @@ function normalizeInner(expr: string, columns: Set<string>): string {
   // as a raw string. `(a + b) * c` is NOT single-wrapped (the first `)`
   // closes mid-expression), so the arithmetic path still handles it.
   if (isSingleWrapped(expr)) return normalizeInner(expr.slice(1, -1).trim(), columns);
-  // ADR-0038: `@subtotal <aggregate>` is the same aggregate normalization
-  // applied to its inner body. The renderer sets `ctx.Rows` to the
-  // current group's row set before evaluating, so the same `sumRows
-  // .Rows "Col"` form yields the group-scoped result.
-  if (/^@subtotal\s+/i.test(expr)) {
-    const inner = expr.replace(/^@subtotal\s+/i, '').trim();
-    if (isAggregateExpression(inner)) return normalizeAggregate(inner);
-    // The directive-parser layer validates aggregate shape and throws
-    // xl3/subtotal/bad-aggregate; reaching here means a shape we
-    // can't normalize.
-    return inner;
-  }
+  // ADR-0038: rebuild the validated call without whitespace between the
+  // function and '(', preserving the column name exactly as written.
+  const subtotal = expr.match(SUBTOTAL_BODY_RE);
+  if (subtotal) return normalizeAggregate(`${subtotal[1]}(${subtotal[2]})`);
   // Aggregates
   if (isAggregateExpression(expr)) return normalizeAggregate(expr);
 
@@ -843,7 +839,7 @@ function parseFunctionCall(expr: string): { name: string; args: string[] } | nul
   return { name: m[1], args: splitCommaArgs(m[2]) };
 }
 
-function splitCommaArgs(s: string): string[] {
+export function splitCommaArgs(s: string): string[] {
   const depths = structuralDepths(s);
   const args: string[] = [];
   let current = '';
