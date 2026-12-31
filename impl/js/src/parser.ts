@@ -156,6 +156,8 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
       const rowDirectives: Directive[] = [];
       const rowDirectiveCols: number[] = [];
       row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        // ExcelJS repeats the master's directive in every cell of a merge.
+        if (cell.isMerged && cell.master.address !== cell.address) return;
         const cellValue = cellString(cell.value);
         const cellVars = extractVarExpressions(cellValue);
         for (const expr of cellVars) {
@@ -216,45 +218,11 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
         } else {
           // Attach to current block or pending
           if (currentBlock) {
-            // ADR-0029: at most one `@source` and one `@join` per
-            // data block. Repeats indicate either a typo or a request
-            // for a feature that is intentionally out of scope (per
-            // ADR-0014 multi-join is deferred to 1.x).
-            if (
-              directive.kind === 'source' &&
-              currentBlock.directives.some((d) => d.kind === 'source')
-            ) {
-              throw xtlError(
-                'xl3/directive/invalid-syntax',
-                `Duplicate @source directive in the same data block. Each block may declare at most one active source.`,
-              );
-            }
-            if (directive.kind === 'join' && currentBlock.join) {
-              throw xtlError(
-                'xl3/directive/invalid-syntax',
-                `Duplicate @join directive in the same data block. Multi-join is intentionally out of scope for XTL 0.x (ADR-0014).`,
-              );
-            }
             currentBlock.directives.push(directive);
             currentBlock.directiveRows.push(rowNumber);
             if (directive.kind === 'source') currentBlock.source = directive.name;
             if (directive.kind === 'join') currentBlock.join = directive;
           } else {
-            // ADR-0029: same duplicate check applied to pending
-            // directives — a block hasn't started yet, but two
-            // `@source` lines back-to-back are still a duplicate.
-            if (directive.kind === 'source' && pendingDirectives.some((d) => d.kind === 'source')) {
-              throw xtlError(
-                'xl3/directive/invalid-syntax',
-                `Duplicate @source directive in the same data block. Each block may declare at most one active source.`,
-              );
-            }
-            if (directive.kind === 'join' && pendingDirectives.some((d) => d.kind === 'join')) {
-              throw xtlError(
-                'xl3/directive/invalid-syntax',
-                `Duplicate @join directive in the same data block. Multi-join is intentionally out of scope for XTL 0.x (ADR-0014).`,
-              );
-            }
             pendingDirectives.push(directive);
             pendingDirectiveRows.push(rowNumber);
           }
@@ -663,6 +631,9 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
       blocks.length = 0;
       blocks.push(...explicitBlocks);
     } else {
+      // Reject duplicates even when no data row followed these directives.
+      validateBlockBindings(pendingDirectives);
+
       // ADR-0066 Phase 1 implicit mode unchanged: if multiple
       // disconnected down-clusters were detected, raise.
       const downBlocks = blocks.filter((b) => b.direction === 'down');
@@ -674,6 +645,10 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
         );
       }
     }
+
+    // Validate only after scoping. The implicit scan can group directives
+    // that belong to different explicit rectangles (ADR-0068/0069).
+    for (const block of blocks) validateBlockBindings(block.directives);
 
     const st: SheetTemplate = {
       originalName: worksheet.name,
@@ -773,6 +748,22 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
     workbook,
     warnings: [],
   };
+}
+
+/** ADR-0029: each block may declare at most one @source and one @join. */
+function validateBlockBindings(directives: Directive[]): void {
+  if (directives.filter((d) => d.kind === 'source').length > 1) {
+    throw xtlError(
+      'xl3/directive/invalid-syntax',
+      'Duplicate @source directive in the same data block. Each block may declare at most one active source.',
+    );
+  }
+  if (directives.filter((d) => d.kind === 'join').length > 1) {
+    throw xtlError(
+      'xl3/directive/invalid-syntax',
+      'Duplicate @join directive in the same data block. Multi-join is intentionally out of scope for XTL 0.x (ADR-0014).',
+    );
+  }
 }
 
 function extractSourceFromDirectives(directives: Directive[], fallback: string): string {
