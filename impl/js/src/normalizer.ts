@@ -843,7 +843,7 @@ function parseFunctionCall(expr: string): { name: string; args: string[] } | nul
   return { name: m[1], args: splitCommaArgs(m[2]) };
 }
 
-function splitCommaArgs(s: string): string[] {
+export function splitCommaArgs(s: string): string[] {
   const depths = structuralDepths(s);
   const args: string[] = [];
   let current = '';
