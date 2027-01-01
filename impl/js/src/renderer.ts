@@ -920,6 +920,17 @@ export class Renderer {
       ctx: Record<string, unknown>,
     ) => {
       const targetRow = sheet.getRow(targetRowNum);
+      // A data row can reuse a subtotal's original row. Clear only the
+      // captured block cells so a blank slot cannot retain a subtotal label.
+      const previous = templateRows[targetRowNum - st.dataStartRow];
+      if (previous && previous !== tmpl) {
+        for (const col of previous.cells.keys()) {
+          const cell = targetRow.getCell(col);
+          if (cell.isMerged && cell.master !== cell) continue;
+          cell.value = null;
+          cell.style = {};
+        }
+      }
       if (tmpl.height) targetRow.height = tmpl.height;
       // ADR-0040 § "Outline level" — same replication on the grouped path.
       targetRow.outlineLevel = tmpl.outlineLevel ?? 0;

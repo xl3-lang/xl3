@@ -333,43 +333,14 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
         );
       }
 
-      // ADR-0038: a subtotal row is a row whose only relevant template
-      // cells are @subtotal expressions (no per-row [Col] refs). It
-      // extends the current block but does NOT clone per data row.
-      if (hasSubtotalCell && !hasDataVar) {
-        if (!currentBlock) {
-          // Start a 'down' block on the subtotal row so subsequent
-          // detection in the renderer can find it; this matches the
-          // case where a template starts with a header row using
-          // @subtotal (unusual but legal).
-          const downDirectives = [...pendingDirectives];
-          currentBlock = {
-            direction: 'down',
-            startRow: 0,
-            endRow: 0,
-            templateColStart: 0,
-            templateColEnd: 0,
-            directives: downDirectives,
-            directiveRows: [...pendingDirectiveRows],
-            source: extractSourceFromDirectives(downDirectives, 'default'),
-            join: extractJoinFromDirectives(downDirectives),
-          };
-          pendingDirectives = [];
-          pendingDirectiveRows = [];
-        }
-        if (currentBlock.startRow === 0) currentBlock.startRow = rowNumber;
-        currentBlock.endRow = rowNumber;
-        const subOffset = rowNumber - currentBlock.startRow;
-        if (!currentBlock.subtotalRowOffsets) currentBlock.subtotalRowOffsets = [];
-        currentBlock.subtotalRowOffsets.push(subOffset);
-        if (legacyDataStartRow === 0) legacyDataStartRow = rowNumber;
-        legacyDataEndRow = rowNumber;
-        return;
-      }
-
-      if (hasDataVar) {
-        // Detect row gap: if current block exists and there's a gap, close it
-        if (currentBlock && currentBlock.endRow > 0 && rowNumber > currentBlock.endRow + 1) {
+      if (hasDataVar || hasSubtotalCell) {
+        // Only a data row starts a new block after a gap.
+        if (
+          hasDataVar &&
+          currentBlock &&
+          currentBlock.endRow > 0 &&
+          rowNumber > currentBlock.endRow + 1
+        ) {
           blocks.push(currentBlock);
           currentBlock = null;
         }
@@ -394,6 +365,13 @@ export async function parseTemplate(buffer: ArrayBuffer): Promise<ParsedTemplate
 
         if (currentBlock.startRow === 0) currentBlock.startRow = rowNumber;
         currentBlock.endRow = rowNumber;
+
+        // ADR-0038: subtotal rows emit at group boundaries, but their
+        // labels and aggregates contribute to the same block bounds.
+        if (hasSubtotalCell) {
+          currentBlock.subtotalRowOffsets ??= [];
+          currentBlock.subtotalRowOffsets.push(rowNumber - currentBlock.startRow);
+        }
 
         // ADR-0066: template column range = bounding box of `{{...}}`
         // markers, extended outward through contiguous non-empty cells.
